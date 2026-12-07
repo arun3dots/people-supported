@@ -5,7 +5,7 @@ import {
   supportedLivingAccessCatalog,
 } from '@repo/schema';
 import { execFile, spawn } from 'node:child_process';
-import { randomBytes, randomUUID } from 'node:crypto';
+import { generateKeyPairSync, randomBytes, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdtemp, rm, rmdir, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
@@ -208,13 +208,17 @@ async function localPort() {
   return address.port;
 }
 
-export async function startAccessFixture(tokens: Record<string, string>) {
+export async function startAccessFixture(
+  tokens: Record<string, string>,
+  extraEnv: Record<string, string> = {},
+) {
   const port = await localPort();
   const origin = `http://127.0.0.1:${port}`;
   const child = spawn(process.execPath, ['dist/main.js'], {
     cwd: authApp,
     env: {
       ...process.env,
+      ...extraEnv,
       AUTH_ACCESS_PORT: String(port),
       AUTH_ACCESS_SERVICE_TOKENS_JSON: JSON.stringify(tokens),
     },
@@ -253,4 +257,66 @@ export async function startAccessFixture(tokens: Record<string, string>) {
     await stop();
     throw error;
   }
+}
+
+export async function startDelegatedAccessEnv(options: {
+  providerOrigin: string;
+  idpOrigin: string;
+  webOrigin: string;
+  token: string;
+  clientId: string;
+  clientSecret: string;
+}) {
+  const key = generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey;
+  delete process.env.COGNITO_CLIENT_ID;
+  delete process.env.COGNITO_CLIENT_SECRET;
+  delete process.env.COGNITO_MANAGED_LOGIN_URL;
+  Object.assign(process.env, {
+    COGNITO_AUTH_ENABLED: 'true',
+    COGNITO_MANAGED_USERS_ENABLED: 'true',
+    COGNITO_PROVISIONING_ENABLED: 'true',
+    AUTH_ACCESS_PROVISIONING_DELEGATED: 'true',
+    AUTH_ACCESS_OAUTH_DELEGATED: 'true',
+    COGNITO_MFA_POLICY: 'required',
+    COGNITO_USER_POOL_ID: 'eu-north-1_Fixture',
+    COGNITO_TEST_ISSUER: options.providerOrigin,
+    COGNITO_PILOT_USER_IDS: `${userId},${memberId}`,
+    COGNITO_CALLBACK_URL: 'http://127.0.0.1:4400/api/auth/cognito/callback',
+    COGNITO_SIGN_OUT_URL: `${options.webOrigin}/login`,
+    COGNITO_APP_PRIVATE_KEY_B64: Buffer.from(
+      key.export({ format: 'pem', type: 'pkcs8' }),
+    ).toString('base64'),
+  });
+  const access = await startAccessFixture(
+    { [productKey]: options.token, [secondProduct]: secondToken },
+    {
+      COGNITO_AUTH_ENABLED: 'true',
+      COGNITO_MFA_POLICY: 'required',
+      COGNITO_MANAGED_LOGIN_URL: options.providerOrigin,
+      COGNITO_TEST_ISSUER: options.providerOrigin,
+      AUTH_ACCESS_ENCRYPTION_KEY: randomBytes(32).toString('hex'),
+      AUTH_ACCESS_OAUTH_CLIENTS_JSON: JSON.stringify({
+        [productKey]: {
+          web: {
+            clientId: options.clientId,
+            clientSecret: options.clientSecret,
+            redirectUri: 'http://127.0.0.1:4400/api/auth/cognito/callback',
+            signOutUri: `${options.webOrigin}/login`,
+          },
+        },
+      }),
+      COGNITO_PROVISIONING_ENABLED: 'true',
+      COGNITO_REGION: 'eu-north-1',
+      COGNITO_USER_POOL_ID: 'eu-north-1_Fixture',
+      COGNITO_PROVISIONING_USERNAME_MODE: 'email',
+      COGNITO_PROVISIONING_TEST_ENDPOINT: options.idpOrigin,
+    },
+  );
+  Object.assign(process.env, {
+    AUTH_ACCESS_URL: access.origin,
+    AUTH_ACCESS_SERVICE_TOKEN: options.token,
+    AUTH_ACCESS_TENANT_IDS: tenantId,
+    AUTH_ACCESS_PRODUCT: productKey,
+  });
+  return access;
 }

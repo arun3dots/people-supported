@@ -67,6 +67,31 @@ Register the environment's exact Cognito issuer in Auth & Access. Enroll the ini
 
 The Auth database migration adds the enrollment table and uses the existing `AccessUser` and `AccessMembership` tables for successful links. Deploy it using the standalone app's migration command in the pilot setup. The AWS SDK calls run in the Supported Living backend using its scoped AWS role. Auth & Access receives the verified identity over its private service API.
 
+### Delegated Cognito provisioning (Phase 1A)
+
+To have `apps/auth-access` own AWS Cognito SDK calls instead of each product backend:
+
+- **Auth & Access (`apps/auth-access`):** set `COGNITO_REGION=eu-north-1`, `COGNITO_USER_POOL_ID=eu-north-1_z22y1N1nO`, `COGNITO_PROVISIONING_ENABLED=true`, `COGNITO_PROVISIONING_USERNAME_MODE=email` (or `alias`), `AWS_CONFIG_FILE=/dev/null`, and `AWS_SHARED_CREDENTIALS_FILE=/dev/null` with no static AWS keys.
+- **Product backend (`apps/backend`):** set `AUTH_ACCESS_PROVISIONING_DELEGATED=true` alongside `AUTH_ACCESS_URL`, `AUTH_ACCESS_SERVICE_TOKEN`, and `AUTH_ACCESS_TENANT_IDS` (no Cognito IAM permissions or `COGNITO_PROVISIONING_USERNAME_MODE` needed on the product backend).
+
+### Delegated Cognito OAuth (Phase 1B)
+
+To have `apps/auth-access` own Cognito PKCE login, JWKS/MFA verification, refresh rotation, and logout revocation:
+
+- **Auth & Access (`apps/auth-access`):** run `pnpm --filter auth-access db:migrate:deploy`, then set `COGNITO_AUTH_ENABLED=true`, `COGNITO_MFA_POLICY=required`, `COGNITO_USER_POOL_ID`, `COGNITO_REGION`, `COGNITO_MANAGED_LOGIN_URL`, `AUTH_ACCESS_ENCRYPTION_KEY` (32-byte hex/base64), and `AUTH_ACCESS_OAUTH_CLIENTS_JSON` mapping each product to `{ web: { clientId, clientSecret, redirectUri, signOutUri }, superadmin?: { ... } }`.
+- **Product backend (`apps/backend`):** set `AUTH_ACCESS_OAUTH_DELEGATED=true` (keep callback/sign-out URLs, CORS, and `COGNITO_APP_PRIVATE_KEY_B64`; `COGNITO_CLIENT_ID`, `COGNITO_CLIENT_SECRET`, and `COGNITO_MANAGED_LOGIN_URL` are no longer required on `apps/backend`).
+
+### API-driven product & tenant registration (Phase 2)
+
+New products and tenants can enroll through private service APIs without CLI `bootstrap.ts` JSON files or editing `AUTH_ACCESS_TENANT_IDS`:
+
+- **Auth & Access endpoints (`/internal/access/:product/...`):** `POST product/sync` (upserts product catalog against the configured Cognito issuer), `GET tenants` (lists enrolled tenants), `POST tenants/enroll` (creates tenant, roles, and optional initial users), `POST tenants/:tenantId/bootstrap-admin` (attaches the first `canManage` administrator once), and `POST tenants/:tenantId/status` (enables or suspends a tenant).
+- **Product backend (`apps/backend`):** set `AUTH_ACCESS_ENROLLMENT_MODE=all` (every tenant requires central enrollment) or `AUTH_ACCESS_ENROLLMENT_MODE=dynamic` (fetches enabled tenants from `GET tenants` with short TTL cache `AUTH_ACCESS_TENANT_CACHE_TTL_MS`, default `30000`, failing closed on outage) instead of `AUTH_ACCESS_TENANT_IDS`, plus `AUTH_ACCESS_AUTO_SYNC_PRODUCT=true` to register permissions automatically at startup.
+
+### Shared client SDK (`@repo/auth-access-sdk`) — Phase 3
+
+Reusable HTTP/config client code lives in `packages/auth-access-sdk` (`@repo/auth-access-sdk`). Future Cantra products can import `createAuthAccessSdkFromEnv` / `AuthAccessSdk` and follow the [new product integration guide](auth-access-new-app-guide.md) to use `apps/auth-access` with zero Cognito SDK or OIDC dependencies on the product backend.
+
 ## Roll back
 
 Treat removing an enrolled tenant from the allowlist as an authorization cutover. Reconcile central removals and suspensions with product-local policy, revoke affected sessions, and verify denials before restoring local enforcement. If the Auth service is unavailable and reconciliation is impossible, keep the pilot closed until the service can be restored. The console flag can be turned off independently. Retain the dedicated database and its audit history.

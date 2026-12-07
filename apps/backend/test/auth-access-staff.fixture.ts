@@ -1,8 +1,5 @@
 import { ServiceUnavailableException } from '@nestjs/common';
-import {
-  AdminCreateUserCommand,
-  AdminGetUserCommand,
-} from '@aws-sdk/client-cognito-identity-provider';
+import { createAuthAccessSdkFromEnv } from '@repo/auth-access-sdk';
 import { prisma } from '@repo/db';
 import { accessConsoleSchema, managedAccountStatusSchema } from '@repo/schema';
 import { randomUUID } from 'node:crypto';
@@ -12,24 +9,23 @@ import {
   memberSubject,
   newStaffRoleId,
   queryAccessFixture,
+  secondProduct,
+  secondToken,
 } from './auth-access-db.fixture';
 import { primaryBranchId, tenantId } from './cognito-db.fixture';
+import type { startMockCognitoIdp } from './mock-cognito-idp.fixture';
 
-type MockIdentity = {
-  Username: string;
-  UserAttributes: AdminCreateUserCommand['input']['UserAttributes'];
-  UserStatus: string;
-};
+type MockIdp = Awaited<ReturnType<typeof startMockCognitoIdp>>;
 
 export async function verifyStaffEnrollment(
   api: ReturnType<typeof request>,
   cookie: string,
   memberCookie: string,
   webOrigin: string,
+  mockIdp: MockIdp,
   mockSend: jest.Mock,
   mail: jest.Mock,
 ) {
-  const subject = randomUUID();
   const email = 'new-staff@example.invalid';
   const conflictEmail = 'conflict-staff@example.invalid';
   const longName = `New Staff ${'A'.repeat(120)}`;
@@ -40,62 +36,8 @@ export async function verifyStaffEnrollment(
     roleId: newStaffRoleId,
     branchId: primaryBranchId,
   };
-  const identities = new Map<string, MockIdentity>();
-  const messages: string[] = [];
-  mockSend.mockImplementation((command: unknown) => {
-    if (command instanceof AdminGetUserCommand) {
-      expect(command.input.UserPoolId).toBe('eu-north-1_Fixture');
-      const existing = command.input.Username
-        ? identities.get(command.input.Username)
-        : undefined;
-      if (!existing)
-        throw Object.assign(new Error('Fixture user is new.'), {
-          name: 'UserNotFoundException',
-        });
-      return existing;
-    }
-    if (command instanceof AdminCreateUserCommand) {
-      expect(command.input.UserPoolId).toBe('eu-north-1_Fixture');
-      expect(command.input.ForceAliasCreation).toBe(false);
-      const username = command.input.Username;
-      if (
-        command.input.MessageAction === 'SUPPRESS' &&
-        username &&
-        !identities.has(username)
-      ) {
-        const emailAttr = command.input.UserAttributes?.find(
-          ({ Name }) => Name === 'email',
-        )?.Value;
-        const assignedSub =
-          emailAttr === conflictEmail ? memberSubject : subject;
-        const created: MockIdentity = {
-          Username: username,
-          UserAttributes: [
-            ...(command.input.UserAttributes ?? []),
-            { Name: 'sub', Value: assignedSub },
-          ],
-          UserStatus: 'FORCE_CHANGE_PASSWORD',
-        };
-        identities.set(username, created);
-        messages.push('SUPPRESS');
-        return {
-          User: {
-            Username: created.Username,
-            Attributes: created.UserAttributes,
-          },
-        };
-      }
-      if (
-        command.input.MessageAction === 'RESEND' &&
-        username &&
-        identities.has(username)
-      ) {
-        messages.push('RESEND');
-        return {};
-      }
-    }
-    throw new Error('Unexpected Cognito operation.');
-  });
+  mockIdp.setSubjectOverride(conflictEmail, memberSubject);
+
   const staffRoute = '/api/managed-staff/accounts';
   await api
     .post(staffRoute)
@@ -169,7 +111,7 @@ export async function verifyStaffEnrollment(
     verificationDelivery: 'Sent',
   });
   expect(mail).toHaveBeenCalledTimes(1);
-  expect(mockSend).not.toHaveBeenCalled();
+  expect(mockIdp.messages).toEqual([]);
 
   const link: unknown = mail.mock.calls[0][1];
   if (typeof link !== 'string') throw new Error('Missing verification link.');
@@ -190,7 +132,7 @@ export async function verifyStaffEnrollment(
       phase: 'ProvisionIdentity',
       lastError: 'ACCESS_ENROLLMENT_FAILED',
     });
-    expect(messages).toEqual(['SUPPRESS']);
+    expect(mockIdp.messages).toEqual(['SUPPRESS']);
     expect(
       await prisma.user.findUnique({ where: { id: staff.userId, tenantId } }),
     ).toMatchObject({ cognitoSub: null, isActive: false });
@@ -203,7 +145,9 @@ export async function verifyStaffEnrollment(
   } finally {
     sync.mockRestore();
   }
-  expect(messages).toEqual(['SUPPRESS', 'RESEND']);
+  const subject = mockIdp.getSubject(email);
+  if (!subject) throw new Error('Missing enrolled Cognito subject.');
+  expect(mockIdp.messages).toEqual(['SUPPRESS', 'RESEND']);
   expect(
     await prisma.user.findUnique({ where: { id: staff.userId, tenantId } }),
   ).toMatchObject({
@@ -262,5 +206,90 @@ export async function verifyStaffEnrollment(
       where: { id: conflictStaff.userId, tenantId },
     }),
   ).toMatchObject({ cognitoSub: null, isActive: false });
-  return subject;
+  expect(mockSend).not.toHaveBeenCalled();
+  return { userId: staff.userId, subject };
+}
+
+export async function verifyDelegatedLifecycle(
+  api: ReturnType<typeof request>,
+  cookie: string,
+  webOrigin: string,
+  userId: string,
+  staffSession: { access: string; refresh: string },
+  issuer: string,
+  mockIdp: MockIdp,
+  mockSend: jest.Mock,
+) {
+  const badCallback = await api
+    .get('/api/auth/cognito/callback?state=invalid&code=fake')
+    .expect(303);
+  expect(badCallback.headers.location).toBe(
+    `${webOrigin}/login?cognito=failed`,
+  );
+
+  const logout = await api
+    .post('/api/auth/logout')
+    .set('Cookie', staffSession.refresh)
+    .set('Origin', webOrigin)
+    .send({})
+    .expect(201);
+  expect(
+    String((logout.body as { signOutUrl?: unknown }).signOutUrl),
+  ).toContain(`${issuer}/logout?`);
+  await api.post('/api/auth/me').set('Cookie', staffSession.access).expect(401);
+
+  for (const action of ['disable', 'enable', 'reset-password'] as const) {
+    await api
+      .post(`/api/managed-staff/accounts/${userId}/actions`)
+      .set('Cookie', cookie)
+      .set('Origin', webOrigin)
+      .send({ action })
+      .expect(201);
+  }
+  expect(mockIdp.operations).toEqual(['disable', 'enable', 'reset-password']);
+  expect(mockSend).not.toHaveBeenCalled();
+}
+
+export async function verifySdkOnboarding(
+  accessOrigin: string,
+  issuer: string,
+) {
+  const sdk = createAuthAccessSdkFromEnv(
+    {
+      AUTH_ACCESS_URL: accessOrigin,
+      AUTH_ACCESS_PRODUCT: secondProduct,
+      AUTH_ACCESS_SERVICE_TOKEN: secondToken,
+      AUTH_ACCESS_ENROLLMENT_MODE: 'all',
+      AUTH_ACCESS_OAUTH_DELEGATED: 'true',
+      AUTH_ACCESS_PROVISIONING_DELEGATED: 'true',
+    },
+    { defaultProduct: secondProduct, requireCognitoAuthFlag: false },
+  );
+  if (!sdk) throw new Error('Expected SDK configuration.');
+  const sdkTenant = randomUUID();
+  const onboarded = await sdk.onboardTenantWithAdmin({
+    tenantId: sdkTenant,
+    roles: [{ key: 'admin', name: 'Admin', permissions: ['medication.read'] }],
+    productUserId: randomUUID(),
+    email: 'sdk-admin@example.invalid',
+    fullName: 'SDK Admin',
+    roleKey: 'admin',
+  });
+  expect(onboarded).toMatchObject({
+    tenant: {
+      product: secondProduct,
+      tenantId: sdkTenant,
+      enabled: true,
+      membersCount: 0,
+    },
+    invited: true,
+  });
+  await expect(
+    sdk.check({
+      issuer,
+      subject: onboarded.identity.subject,
+      tenantId: sdkTenant,
+      authenticatedAt: new Date().toISOString(),
+    }),
+  ).resolves.toEqual({ permissions: ['medication.read'], canManage: true });
 }

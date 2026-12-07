@@ -98,3 +98,15 @@ model AccessStaffEnrollment {
   @@id([productKey, tenantId, productUserId])
   @@unique([productKey, tenantId, subject])
 }
+
+model AccessLoginAttempt {
+  stateHash      String   @id
+  productKey     String
+  appKey         String
+  bindingHash    String
+  nonceHash      String
+  sealedVerifier String
+  expiresAt      DateTime @db.Timestamptz(3)
+
+  @@index([expiresAt])
+}

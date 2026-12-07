@@ -54,7 +54,7 @@ export class PermissionsGuard implements CanActivate {
     if (!user) {
       throw new ForbiddenException('Not authenticated');
     }
-    if (this.access?.enrolled(user.tenantId)) {
+    if (this.access && (await this.access.isEnrolled(user.tenantId))) {
       if (this.access.allows(user, required)) return true;
       throw new ForbiddenException('Central permission required.');
     }

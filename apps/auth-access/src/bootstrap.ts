@@ -6,6 +6,7 @@ import {
   z,
 } from "@repo/schema";
 import { createAccessDatabase, requireDatabaseUrl } from "./access-db";
+import { enrollAccessTenant } from "./access-enrollment";
 
 const enrollment = z
   .object({
@@ -54,7 +55,6 @@ async function main() {
   try {
     await db.$transaction(
       async (tx) => {
-        const scope = { productKey: input.product, tenantId: input.tenantId };
         const product = await tx.accessProduct.upsert({
           where: { key: input.product },
           update: {},
@@ -73,28 +73,16 @@ async function main() {
         }
         // Creating the tenant is the enrollment boundary. A rerun aborts without
         // overwriting roles, membership status, or prior administrator decisions.
-        await tx.accessTenant.create({ data: scope });
-        await tx.accessRole.createMany({
-          data: input.roles.map((role) => ({ ...scope, ...role })),
-        });
-        for (const { subject, name, roleKey, canManage } of input.users) {
-          const user = await tx.accessUser.upsert({
-            where: { issuer_subject: { issuer: input.issuer, subject } },
-            update: {},
-            create: { issuer: input.issuer, subject, name },
-          });
-          await tx.accessMembership.create({
-            data: { ...scope, userId: user.id, roleKey, canManage },
-          });
-          await tx.accessAudit.create({
-            data: {
-              ...scope,
-              action: "membership.bootstrapped",
-              target: user.id,
-              changes: { roleKey, canManage, source: "operator" },
-            },
-          });
-        }
+        await enrollAccessTenant(
+          tx,
+          input.product,
+          {
+            tenantId: input.tenantId,
+            roles: input.roles,
+            users: input.users,
+          },
+          "operator",
+        );
       },
       { isolationLevel: "Serializable" },
     );

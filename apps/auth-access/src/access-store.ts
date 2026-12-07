@@ -13,138 +13,46 @@ import {
 } from "./access-db";
 import type {
   AccessActor,
-  AccessConsole,
   AccessDecision,
   AccessMemberUpdate,
+  AccessProductSync,
   AccessRoleCreate,
   AccessRoleUpdate,
+  AccessTenantBootstrapAdmin,
+  AccessTenantEnroll,
   CompleteAccessStaff,
   ReserveAccessStaff,
 } from "@repo/schema";
 import {
+  bootstrapAccessTenantAdmin,
+  enrollAccessTenant,
+  listAccessProductTenants,
+  resolveConfiguredAccessIssuer,
+  setAccessTenantStatus,
+  syncAccessProduct,
+} from "./access-enrollment";
+import {
   completeStaffEnrollment,
   reserveStaffEnrollment,
 } from "./access-staff-enrollment";
-
-type Tx = AccessPrisma.TransactionClient;
-type Scope = { productKey: string; tenantId: string };
-
-async function resolveActor(db: Tx, productKey: string, actor: AccessActor) {
-  const scope: Scope = { productKey, tenantId: actor.tenantId };
-  const authenticatedAt = new Date(actor.authenticatedAt);
-  const membership = await db.accessMembership.findFirst({
-    where: {
-      ...scope,
-      enabled: true,
-      OR: [{ revokedBefore: null }, { revokedBefore: { lt: authenticatedAt } }],
-      tenant: { enabled: true, product: { issuer: actor.issuer } },
-      user: {
-        issuer: actor.issuer,
-        subject: actor.subject,
-        enabled: true,
-        OR: [
-          { revokedBefore: null },
-          { revokedBefore: { lt: authenticatedAt } },
-        ],
-      },
-    },
-    include: { role: true, tenant: { include: { product: true } } },
-  });
-  if (!membership) throw new ForbiddenException("Membership unavailable.");
-  const catalog = membership.tenant.product.permissions;
-  const permissions = membership.role.permissions.filter((p) =>
-    catalog.includes(p),
-  );
-  return { scope, membership, catalog, permissions };
-}
-
-type Manager = Awaited<ReturnType<typeof resolveActor>>;
-
-function canDelegate(manager: Manager, permissions: string[]) {
-  return permissions.every((p) => manager.permissions.includes(p));
-}
-
-function canEditRole(
-  manager: Manager,
-  role: { key: string; permissions: string[] },
-) {
-  return (
-    role.key !== manager.membership.roleKey &&
-    canDelegate(manager, role.permissions)
-  );
-}
-
-function canEditMember(
-  manager: Manager,
-  member: { canManage: boolean; role: { permissions: string[] } },
-) {
-  return !member.canManage && canDelegate(manager, member.role.permissions);
-}
-
-async function requireManager(db: Tx, product: string, actor: AccessActor) {
-  const manager = await resolveActor(db, product, actor);
-  if (!manager.membership.canManage)
-    throw new ForbiddenException("Access administration permission required.");
-  return manager;
-}
-
-async function snapshot(db: Tx, manager: Manager): Promise<AccessConsole> {
-  const roles = await db.accessRole.findMany({
-    where: manager.scope,
-    orderBy: [{ name: "asc" }, { key: "asc" }],
-    include: {
-      _count: { select: { memberships: { where: { canManage: true } } } },
-    },
-  });
-  const members = await db.accessMembership.findMany({
-    where: manager.scope,
-    include: { user: { select: { name: true } }, role: true },
-    orderBy: [{ user: { name: "asc" } }, { userId: "asc" }],
-  });
-  return {
-    product: manager.scope.productKey,
-    permissions: manager.catalog,
-    delegablePermissions: manager.permissions,
-    roles: roles.map(({ key, name, permissions, version, _count }) => ({
-      key,
-      name,
-      permissions,
-      version,
-      editable:
-        _count.memberships === 0 && canEditRole(manager, { key, permissions }),
-    })),
-    members: members.map((member) => ({
-      userId: member.userId,
-      name: member.user.name,
-      roleKey: member.roleKey,
-      enabled: member.enabled,
-      version: member.version,
-      editable: canEditMember(manager, member),
-    })),
-  };
-}
-
-async function audit(
-  db: Tx,
-  manager: Manager,
-  action: string,
-  target: string,
-  changes: AccessPrisma.InputJsonObject,
-) {
-  await db.accessAudit.create({
-    data: {
-      ...manager.scope,
-      actorUserId: manager.membership.userId,
-      action,
-      target,
-      changes,
-    },
-  });
-}
+import {
+  audit,
+  canDelegate,
+  canEditMember,
+  canEditRole,
+  requireManager,
+  resolveActor,
+  snapshot,
+  type Manager,
+  type Tx,
+} from "./access-store.helpers";
 
 @Injectable()
 export class AccessStore implements OnModuleInit, OnModuleDestroy {
   private readonly db = createAccessDatabase(requireDatabaseUrl(process.env));
+  private readonly configuredIssuer = resolveConfiguredAccessIssuer(
+    process.env,
+  );
 
   onModuleInit() {
     return this.db.$connect();
@@ -152,6 +60,89 @@ export class AccessStore implements OnModuleInit, OnModuleDestroy {
 
   onModuleDestroy() {
     return this.db.$disconnect();
+  }
+
+  async assertEnabledTenant(productKey: string, tenantId: string) {
+    const tenant = await this.db.accessTenant.findUnique({
+      where: { productKey_tenantId: { productKey, tenantId } },
+      select: { enabled: true },
+    });
+    if (!tenant?.enabled) {
+      throw new ForbiddenException("Tenant is unavailable.");
+    }
+  }
+
+  syncProduct(productKey: string, input: AccessProductSync) {
+    return this.enroll((tx) =>
+      syncAccessProduct(tx, productKey, input, this.configuredIssuer),
+    );
+  }
+
+  listTenants(productKey: string) {
+    return this.db.$transaction(
+      (tx) => listAccessProductTenants(tx, productKey),
+      { isolationLevel: "RepeatableRead" },
+    );
+  }
+
+  enrollTenant(productKey: string, input: AccessTenantEnroll) {
+    return this.enroll((tx) =>
+      enrollAccessTenant(tx, productKey, input, "api"),
+    );
+  }
+
+  bootstrapTenantAdmin(
+    productKey: string,
+    tenantId: string,
+    input: AccessTenantBootstrapAdmin,
+  ) {
+    return this.enroll((tx) =>
+      bootstrapAccessTenantAdmin(tx, productKey, tenantId, input),
+    );
+  }
+
+  setTenantStatus(productKey: string, tenantId: string, enabled: boolean) {
+    return this.enroll((tx) =>
+      setAccessTenantStatus(tx, productKey, tenantId, enabled),
+    );
+  }
+
+  async storeLoginAttempt(data: {
+    stateHash: string;
+    productKey: string;
+    appKey: string;
+    bindingHash: string;
+    nonceHash: string;
+    sealedVerifier: string;
+    expiresAt: Date;
+  }) {
+    const now = new Date();
+    await this.db.$transaction([
+      this.db.accessLoginAttempt.deleteMany({
+        where: { expiresAt: { lte: now } },
+      }),
+      this.db.accessLoginAttempt.create({ data }),
+    ]);
+  }
+
+  async consumeLoginAttempt(where: {
+    stateHash: string;
+    productKey: string;
+    appKey: string;
+    bindingHash: string;
+  }) {
+    const now = new Date();
+    return this.db.$transaction(async (tx) => {
+      const attempt = await tx.accessLoginAttempt.findFirst({
+        where: { ...where, expiresAt: { gt: now } },
+        select: { nonceHash: true, sealedVerifier: true },
+      });
+      if (!attempt) return null;
+      const deleted = await tx.accessLoginAttempt.deleteMany({
+        where: { ...where, expiresAt: { gt: now } },
+      });
+      return deleted.count === 1 ? attempt : null;
+    });
   }
 
   reserveStaff(product: string, input: ReserveAccessStaff) {
@@ -186,10 +177,10 @@ export class AccessStore implements OnModuleInit, OnModuleDestroy {
     } catch (error) {
       if (
         error instanceof AccessPrisma.PrismaClientKnownRequestError &&
-        error.code === "P2002"
+        ["P2002", "P2034"].includes(error.code)
       ) {
         throw new ConflictException(
-          "Staff enrollment conflicts with an existing access record.",
+          "Enrollment conflicts with an existing access record.",
         );
       }
       throw error;

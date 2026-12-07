@@ -181,9 +181,9 @@ async function main() {
       AUDIT_DATABASE_URL: `postgresql://cognito_fixture:${pgPass}@127.0.0.1:${pgPort}/audit_fixture`,
       COGNITO_DISPOSABLE_DB: `127.0.0.1:${pgPort}`,
     };
-
     console.log("==> 3/6 Building workspace packages & applying migrations...");
     npmSync("packages/schema", dbEnv, "run", "build");
+    npmSync("packages/auth-access-sdk", dbEnv, "run", "build");
     npmSync("packages/endpoints", dbEnv, "run", "build");
     npmSync("packages/db", dbEnv, "run", "build");
     npmSync("packages/audit-db", dbEnv, "run", "db:generate");

@@ -148,3 +148,119 @@ export const accessStaffResultSchema = z
   .strict();
 export type ReserveAccessStaff = z.infer<typeof reserveAccessStaffSchema>;
 export type CompleteAccessStaff = z.infer<typeof completeAccessStaffSchema>;
+
+export const accessDirectoryOperationSchema = z.enum([
+  "invite",
+  "disable",
+  "enable",
+  "reset-password",
+]);
+
+export const accessDirectoryEnsureSchema = z
+  .object({
+    tenantId: z.string().uuid(),
+    productUserId: z.string().uuid(),
+    email: z.string().trim().email().max(254),
+    fullName: z.string().trim().min(2).max(150),
+    subject: z.string().uuid().nullable().optional(),
+    providerUsername: z.string().min(1).max(128).nullable().optional(),
+  })
+  .strict();
+
+export const accessDirectoryIdentitySchema = z
+  .object({
+    username: z.string().min(1).max(128),
+    subject: z.string().uuid(),
+  })
+  .strict();
+
+export const accessDirectoryOperateSchema = z
+  .object({
+    tenantId: z.string().uuid(),
+    productUserId: z.string().uuid(),
+    email: z.string().trim().email().max(254),
+    subject: z.string().uuid(),
+    providerUsername: z.string().min(1).max(128),
+    operation: accessDirectoryOperationSchema,
+  })
+  .strict();
+
+export type AccessDirectoryOperation = z.infer<
+  typeof accessDirectoryOperationSchema
+>;
+export type AccessDirectoryEnsure = z.infer<typeof accessDirectoryEnsureSchema>;
+export type AccessDirectoryIdentity = z.infer<
+  typeof accessDirectoryIdentitySchema
+>;
+export type AccessDirectoryOperate = z.infer<
+  typeof accessDirectoryOperateSchema
+>;
+
+export const accessOAuthAppSchema = z.enum(["web", "superadmin"]);
+const oneTimeTokenSchema = z.string().regex(/^[a-zA-Z0-9_-]{43}$/);
+
+export const accessOAuthStartSchema = z
+  .object({
+    app: accessOAuthAppSchema.default("web"),
+    reauthenticate: z.boolean().default(false),
+  })
+  .strict();
+
+export const accessOAuthStartResultSchema = z
+  .object({
+    url: z.string().url().max(2048),
+    binding: oneTimeTokenSchema,
+  })
+  .strict();
+
+export const accessOAuthExchangeSchema = z
+  .object({
+    app: accessOAuthAppSchema.default("web"),
+    state: oneTimeTokenSchema,
+    code: z.string().min(1).max(2048),
+    binding: oneTimeTokenSchema,
+  })
+  .strict();
+
+export const accessOAuthRefreshSchema = z
+  .object({
+    app: accessOAuthAppSchema.default("web"),
+    subject: z.string().uuid(),
+    refreshToken: z.string().min(1).max(8192),
+  })
+  .strict();
+
+export const accessOAuthRevokeSchema = z
+  .object({
+    app: accessOAuthAppSchema.default("web"),
+    refreshToken: z.string().min(1).max(8192).optional(),
+  })
+  .strict();
+
+export const accessOAuthIdentitySchema = z
+  .object({
+    subject: z.string().uuid(),
+    authenticatedAt: z.string().datetime(),
+    refreshToken: z.string().min(1).max(8192),
+    mfaVerified: z.literal(true),
+  })
+  .strict();
+
+export const accessOAuthRevokeResultSchema = z
+  .object({
+    signOutUrl: z.string().url().max(2048),
+  })
+  .strict();
+
+export type AccessOAuthApp = z.infer<typeof accessOAuthAppSchema>;
+export type AccessOAuthStart = z.infer<typeof accessOAuthStartSchema>;
+export type AccessOAuthStartResult = z.infer<
+  typeof accessOAuthStartResultSchema
+>;
+export type AccessOAuthExchange = z.infer<typeof accessOAuthExchangeSchema>;
+export type AccessOAuthRefresh = z.infer<typeof accessOAuthRefreshSchema>;
+export type AccessOAuthRevoke = z.infer<typeof accessOAuthRevokeSchema>;
+export type AccessOAuthIdentity = z.infer<typeof accessOAuthIdentitySchema>;
+export type AccessOAuthRevokeResult = z.infer<
+  typeof accessOAuthRevokeResultSchema
+>;

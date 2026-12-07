@@ -43,15 +43,25 @@ export class ManagedCognitoDirectory {
     }
     this.enabled = flag === 'true';
     if (!this.enabled) return;
-    const settings = config.require();
-    this.mode = process.env.COGNITO_PROVISIONING_USERNAME_MODE;
+    const delegatedFlag = process.env.AUTH_ACCESS_PROVISIONING_DELEGATED;
     if (
-      !settings.managedUsersEnabled ||
-      settings.region !== 'eu-north-1' ||
-      !['email', 'alias'].includes(this.mode ?? '')
+      delegatedFlag !== undefined &&
+      delegatedFlag !== 'true' &&
+      delegatedFlag !== 'false'
     ) {
+      throw new Error('Invalid AUTH_ACCESS_PROVISIONING_DELEGATED.');
+    }
+    const settings = config.require();
+    if (!settings.managedUsersEnabled || settings.region !== 'eu-north-1') {
       throw new Error(
-        'Managed provisioning requires enabled managed sign-in, eu-north-1 and an explicit username mode.',
+        'Managed provisioning requires enabled managed sign-in and eu-north-1.',
+      );
+    }
+    if (delegatedFlag === 'true') return;
+    this.mode = process.env.COGNITO_PROVISIONING_USERNAME_MODE;
+    if (!['email', 'alias'].includes(this.mode ?? '')) {
+      throw new Error(
+        'Managed provisioning requires an explicit username mode.',
       );
     }
     if (process.env.NODE_ENV === 'production') this.assertRoleCredentials();
@@ -67,6 +77,11 @@ export class ManagedCognitoDirectory {
   }
 
   async ensureIdentity(identity: ManagedDirectoryIdentity, fullName: string) {
+    if (!this.client) {
+      throw new ServiceUnavailableException(
+        'Cognito provisioning is delegated to Auth & Access.',
+      );
+    }
     const username =
       this.mode === 'email' ? identity.email : `cantra-sl-${identity.id}`;
     const existing = await this.get(username);
@@ -74,7 +89,7 @@ export class ManagedCognitoDirectory {
       return this.owned(identity, existing.Username, existing.UserAttributes);
     const poolId = this.requireSettings().poolId;
     try {
-      const result = await this.client!.send(
+      const result = await this.client.send(
         new AdminCreateUserCommand({
           UserPoolId: poolId,
           Username: username,
@@ -126,6 +141,11 @@ export class ManagedCognitoDirectory {
   ) {
     if (!identity.providerUsername || !identity.subject)
       throw new ConflictException('Cognito identity is not linked.');
+    if (!this.client) {
+      throw new ServiceUnavailableException(
+        'Cognito provisioning is delegated to Auth & Access.',
+      );
+    }
     const remote = await this.get(identity.providerUsername);
     if (!remote)
       throw new ConflictException('Cognito identity is unavailable.');
@@ -143,7 +163,7 @@ export class ManagedCognitoDirectory {
       Username: identity.providerUsername,
     };
     const request = { abortSignal: AbortSignal.timeout(4500) };
-    const client = this.client!;
+    const client = this.client;
     try {
       switch (operation) {
         case 'invite':

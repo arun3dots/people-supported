@@ -1,114 +1,106 @@
 import {
-  ConflictException,
   ForbiddenException,
   Injectable,
-  NotFoundException,
-  ServiceUnavailableException,
   UnauthorizedException,
+  type OnModuleInit,
 } from '@nestjs/common';
 import {
-  accessConsoleSchema,
-  accessDecisionSchema,
-  accessServiceTokenSchema,
-  accessSlugSchema,
-  accessStaffResultSchema,
-  EMPTY_ROLE_PERMISSIONS,
-  z,
+  createAuthAccessSdkFromEnv,
+  type AuthAccessSdk,
+  type OnboardTenantWithAdminInput,
+} from '@repo/auth-access-sdk';
+import {
+  supportedLivingAccessCatalog,
   type AccessActor,
   type AccessDecision,
+  type AccessDirectoryEnsure,
+  type AccessDirectoryOperate,
   type AccessMemberUpdate,
+  type AccessOAuthExchange,
+  type AccessOAuthRefresh,
+  type AccessOAuthRevoke,
+  type AccessOAuthStart,
+  type AccessProductSync,
   type AccessRoleCreate,
   type AccessRoleUpdate,
+  type AccessTenantBootstrapAdmin,
+  type AccessTenantEnroll,
   type CompleteAccessStaff,
 } from '@repo/schema';
 import type { AuthenticatedUser } from '../../common/interfaces/request.interface';
+import {
+  loadAccessClientConfig,
+  type AccessEnrollmentMode,
+} from './access-client.config';
+import {
+  applySupportedLivingPermissions,
+  mapAuthAccessError,
+} from './access-client.http';
 
-const tenantSchema = z.array(z.string().uuid()).nonempty();
-
-export function loadAccessClientConfig(env: NodeJS.ProcessEnv) {
-  if (!env.AUTH_ACCESS_TENANT_IDS?.trim()) return undefined;
-  if (env.COGNITO_AUTH_ENABLED !== 'true') {
-    throw new Error(
-      'Auth & Access enrollment requires Cognito authentication.',
-    );
-  }
-  const input = z
-    .object({
-      url: z.string().url(),
-      token: accessServiceTokenSchema,
-      product: accessSlugSchema,
-      tenants: tenantSchema,
-    })
-    .safeParse({
-      url: env.AUTH_ACCESS_URL,
-      token: env.AUTH_ACCESS_SERVICE_TOKEN,
-      product: env.AUTH_ACCESS_PRODUCT ?? 'supported-living',
-      tenants: env.AUTH_ACCESS_TENANT_IDS.split(',').map((id) =>
-        id.trim().toLowerCase(),
-      ),
-    });
-  if (!input.success)
-    throw new Error('Invalid Auth & Access client configuration.');
-  const url = new URL(input.data.url);
-  const local =
-    env.NODE_ENV !== 'production' &&
-    ['127.0.0.1', '[::1]'].includes(url.hostname);
-  if (
-    (url.protocol !== 'https:' && !(local && url.protocol === 'http:')) ||
-    url.username ||
-    url.password ||
-    url.search ||
-    url.hash ||
-    url.pathname !== '/'
-  ) {
-    throw new Error('Auth & Access requires a dedicated HTTPS origin.');
-  }
-  return {
-    origin: url.origin,
-    token: input.data.token,
-    product: input.data.product,
-    tenants: new Set<string>(input.data.tenants),
-  };
-}
+export { loadAccessClientConfig, type AccessEnrollmentMode };
 
 @Injectable()
-export class AccessClient {
-  private readonly config = loadAccessClientConfig(process.env);
+export class AccessClient implements OnModuleInit {
+  private readonly sdk = createAuthAccessSdkFromEnv(process.env, {
+    defaultProduct: 'supported-living',
+    requireCognitoAuthFlag: true,
+  });
   private readonly requests = new WeakMap<
     AuthenticatedUser,
     { actor: AccessActor; decision: AccessDecision }
   >();
 
-  enrolled(tenantId?: string): tenantId is string {
-    return Boolean(tenantId && this.config?.tenants.has(tenantId));
+  async onModuleInit() {
+    if (
+      this.sdk?.config.autoSyncProduct &&
+      this.sdk.config.product === 'supported-living'
+    ) {
+      await this.syncProduct({
+        permissions: [...supportedLivingAccessCatalog],
+      });
+    }
+  }
+
+  enrollmentMode(): AccessEnrollmentMode | undefined {
+    return this.sdk?.enrollmentMode();
+  }
+
+  delegatesProvisioning() {
+    return Boolean(this.sdk?.delegatesProvisioning());
+  }
+
+  delegatesOAuth() {
+    return Boolean(this.sdk?.delegatesOAuth());
+  }
+
+  invalidateTenantCache() {
+    this.sdk?.invalidateTenantCache();
+  }
+
+  async isEnrolled(tenantId?: string): Promise<boolean> {
+    if (!tenantId || !this.sdk) return false;
+    try {
+      return await this.sdk.isEnrolled(tenantId);
+    } catch (error) {
+      mapAuthAccessError(error);
+    }
   }
 
   async check(
     user: AuthenticatedUser,
     identity: { issuer: string; subject: string; authenticatedAt: Date },
   ) {
-    if (!this.enrolled(user.tenantId)) return;
+    if (!(await this.isEnrolled(user.tenantId)) || !user.tenantId) return;
     const actor: AccessActor = {
       issuer: identity.issuer,
       subject: identity.subject,
       tenantId: user.tenantId,
       authenticatedAt: identity.authenticatedAt.toISOString(),
     };
-    const decision = await this.request('check', actor, accessDecisionSchema);
+    const decision = await this.call((sdk) => sdk.check(actor));
     this.requests.set(user, { actor, decision });
-    if (this.config?.product === 'supported-living') {
-      const has = (action: string) =>
-        decision.permissions.includes(`riskAssessments.${action}`);
-      user.permissions = {
-        ...(user.permissions ?? EMPTY_ROLE_PERMISSIONS),
-        riskAssessments: {
-          read: has('read'),
-          write: has('write'),
-          delete: has('delete'),
-          approve: has('approve'),
-          manageTemplates: has('manageTemplates'),
-        },
-      };
+    if (this.sdk?.config.product === 'supported-living') {
+      applySupportedLivingPermissions(user, decision.permissions);
     }
   }
 
@@ -133,8 +125,32 @@ export class AccessClient {
     );
   }
 
+  syncProduct(input: AccessProductSync) {
+    return this.call((sdk) => sdk.syncProduct(input));
+  }
+
+  listTenants() {
+    return this.call((sdk) => sdk.listTenants());
+  }
+
+  enrollTenant(input: AccessTenantEnroll) {
+    return this.call((sdk) => sdk.enrollTenant(input));
+  }
+
+  bootstrapTenantAdmin(tenantId: string, input: AccessTenantBootstrapAdmin) {
+    return this.call((sdk) => sdk.bootstrapTenantAdmin(tenantId, input));
+  }
+
+  setTenantStatus(tenantId: string, enabled: boolean) {
+    return this.call((sdk) => sdk.setTenantStatus(tenantId, enabled));
+  }
+
+  onboardTenantWithAdmin(input: OnboardTenantWithAdminInput) {
+    return this.call((sdk) => sdk.onboardTenantWithAdmin(input));
+  }
+
   console(user: AuthenticatedUser) {
-    return this.request('console', this.actor(user), accessConsoleSchema);
+    return this.call((sdk) => sdk.console(this.actor(user)));
   }
 
   assertStaffAdmin(user: AuthenticatedUser, tenantId: string) {
@@ -150,31 +166,49 @@ export class AccessClient {
     productUserId: string,
     roleKey: string,
   ) {
-    return this.request(
-      'staff/reserve',
-      { actor: this.assertStaffAdmin(user, tenantId), productUserId, roleKey },
-      accessStaffResultSchema,
+    return this.call((sdk) =>
+      sdk.reserveStaff(
+        this.assertStaffAdmin(user, tenantId),
+        productUserId,
+        roleKey,
+      ),
     );
   }
 
   completeStaff(input: CompleteAccessStaff) {
-    return this.request('staff/complete', input, accessStaffResultSchema);
+    return this.call((sdk) => sdk.completeStaff(input));
+  }
+
+  ensureDirectoryIdentity(input: AccessDirectoryEnsure) {
+    return this.call((sdk) => sdk.ensureDirectoryIdentity(input));
+  }
+
+  operateDirectory(input: AccessDirectoryOperate) {
+    return this.call((sdk) => sdk.operateDirectory(input));
+  }
+
+  startOAuth(input: AccessOAuthStart) {
+    return this.call((sdk) => sdk.startOAuth(input));
+  }
+
+  exchangeOAuth(input: AccessOAuthExchange) {
+    return this.call((sdk) => sdk.exchangeOAuth(input));
+  }
+
+  refreshOAuth(input: AccessOAuthRefresh) {
+    return this.call((sdk) => sdk.refreshOAuth(input));
+  }
+
+  revokeOAuth(input: AccessOAuthRevoke) {
+    return this.call((sdk) => sdk.revokeOAuth(input));
   }
 
   createRole(user: AuthenticatedUser, role: AccessRoleCreate) {
-    return this.request(
-      'roles',
-      { actor: this.actor(user), role },
-      accessConsoleSchema,
-    );
+    return this.call((sdk) => sdk.createRole(this.actor(user), role));
   }
 
   updateRole(user: AuthenticatedUser, key: string, role: AccessRoleUpdate) {
-    return this.request(
-      `roles/${encodeURIComponent(key)}`,
-      { actor: this.actor(user), role },
-      accessConsoleSchema,
-    );
+    return this.call((sdk) => sdk.updateRole(this.actor(user), key, role));
   }
 
   updateMembership(
@@ -182,10 +216,8 @@ export class AccessClient {
     id: string,
     membership: AccessMemberUpdate,
   ) {
-    return this.request(
-      `members/${encodeURIComponent(id)}`,
-      { actor: this.actor(user), membership },
-      accessConsoleSchema,
+    return this.call((sdk) =>
+      sdk.updateMembership(this.actor(user), id, membership),
     );
   }
 
@@ -199,54 +231,14 @@ export class AccessClient {
     return context.actor;
   }
 
-  private async request<T>(
-    path: string,
-    payload: object,
-    schema: z.ZodType<T>,
+  private async call<T>(
+    operation: (sdk: AuthAccessSdk) => Promise<T>,
   ): Promise<T> {
-    const config = this.config;
-    if (!config) throw new UnauthorizedException();
+    if (!this.sdk) throw new UnauthorizedException();
     try {
-      const response = await fetch(
-        `${config.origin}/internal/access/${config.product}/${path}`,
-        {
-          method: 'POST',
-          redirect: 'error',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${config.token}`,
-          },
-          signal: AbortSignal.timeout(2_000),
-          body: JSON.stringify(payload),
-        },
-      );
-      if (response.status === 403) {
-        throw new ForbiddenException('Central access denied.');
-      }
-      if (response.status === 404) {
-        throw new NotFoundException('Access record unavailable.');
-      }
-      if (response.status === 409) {
-        throw new AccessConflictException();
-      }
-      if (!response.ok) throw new Error('Unexpected access response.');
-      return schema.parse(await response.json());
+      return await operation(this.sdk);
     } catch (error) {
-      if (
-        error instanceof ForbiddenException ||
-        error instanceof NotFoundException ||
-        error instanceof AccessConflictException
-      )
-        throw error;
-      throw new ServiceUnavailableException(
-        'Access policy is temporarily unavailable.',
-      );
+      mapAuthAccessError(error);
     }
-  }
-}
-
-class AccessConflictException extends ConflictException {
-  constructor() {
-    super('Access policy changed. Reload the console and retry.');
   }
 }

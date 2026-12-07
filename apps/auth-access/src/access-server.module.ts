@@ -11,7 +11,13 @@ import {
 import {
   accessActorSchema,
   accessCreateCommandSchema,
+  accessDirectoryEnsureSchema,
+  accessDirectoryOperateSchema,
   accessMemberCommandSchema,
+  accessOAuthExchangeSchema,
+  accessOAuthRefreshSchema,
+  accessOAuthRevokeSchema,
+  accessOAuthStartSchema,
   accessSlugSchema,
   accessUpdateCommandSchema,
   completeAccessStaffSchema,
@@ -19,19 +25,32 @@ import {
   z,
   type AccessActor,
   type AccessCreateCommand,
+  type AccessDirectoryEnsure,
+  type AccessDirectoryOperate,
   type AccessMemberCommand,
+  type AccessOAuthExchange,
+  type AccessOAuthRefresh,
+  type AccessOAuthRevoke,
+  type AccessOAuthStart,
   type AccessUpdateCommand,
   type CompleteAccessStaff,
   type ReserveAccessStaff,
 } from "@repo/schema";
 import { ZodValidationPipe } from "./zod-validation.pipe";
+import { AccessCognitoDirectory } from "./access-cognito-directory";
+import { AccessOAuthService } from "./access-oauth.service";
+import { AccessRegistrationController } from "./access-registration.controller";
 import { AccessServiceAuthGuard } from "./access-service-auth.guard";
 import { AccessStore } from "./access-store";
 
 @Controller("internal/access/:product")
 @UseGuards(AccessServiceAuthGuard)
 class AccessServerController {
-  constructor(private readonly access: AccessStore) {}
+  constructor(
+    private readonly access: AccessStore,
+    private readonly directory: AccessCognitoDirectory,
+    private readonly oauth: AccessOAuthService,
+  ) {}
 
   @Post("staff/reserve")
   @Header("Cache-Control", "no-store")
@@ -113,10 +132,83 @@ class AccessServerController {
       command.membership,
     );
   }
+
+  @Post("directory/ensure")
+  @Header("Cache-Control", "no-store")
+  @HttpCode(200)
+  async ensureDirectoryIdentity(
+    @Param("product") product: string,
+    @Body(new ZodValidationPipe(accessDirectoryEnsureSchema))
+    input: AccessDirectoryEnsure,
+  ) {
+    await this.access.assertEnabledTenant(product, input.tenantId);
+    return this.directory.ensureIdentity(product, input);
+  }
+
+  @Post("directory/operate")
+  @Header("Cache-Control", "no-store")
+  @HttpCode(200)
+  async operateDirectory(
+    @Param("product") product: string,
+    @Body(new ZodValidationPipe(accessDirectoryOperateSchema))
+    input: AccessDirectoryOperate,
+  ) {
+    await this.access.assertEnabledTenant(product, input.tenantId);
+    await this.directory.operate(input);
+    return { ok: true };
+  }
+
+  @Post("oauth/start")
+  @Header("Cache-Control", "no-store")
+  @HttpCode(200)
+  startOAuth(
+    @Param("product") product: string,
+    @Body(new ZodValidationPipe(accessOAuthStartSchema)) input: AccessOAuthStart,
+  ) {
+    return this.oauth.start(product, input);
+  }
+
+  @Post("oauth/exchange")
+  @Header("Cache-Control", "no-store")
+  @HttpCode(200)
+  exchangeOAuth(
+    @Param("product") product: string,
+    @Body(new ZodValidationPipe(accessOAuthExchangeSchema))
+    input: AccessOAuthExchange,
+  ) {
+    return this.oauth.exchange(product, input);
+  }
+
+  @Post("oauth/refresh")
+  @Header("Cache-Control", "no-store")
+  @HttpCode(200)
+  refreshOAuth(
+    @Param("product") product: string,
+    @Body(new ZodValidationPipe(accessOAuthRefreshSchema))
+    input: AccessOAuthRefresh,
+  ) {
+    return this.oauth.refresh(product, input);
+  }
+
+  @Post("oauth/revoke")
+  @Header("Cache-Control", "no-store")
+  @HttpCode(200)
+  revokeOAuth(
+    @Param("product") product: string,
+    @Body(new ZodValidationPipe(accessOAuthRevokeSchema))
+    input: AccessOAuthRevoke,
+  ) {
+    return this.oauth.revoke(product, input);
+  }
 }
 
 @Module({
-  controllers: [AccessServerController],
-  providers: [AccessStore, AccessServiceAuthGuard],
+  controllers: [AccessServerController, AccessRegistrationController],
+  providers: [
+    AccessStore,
+    AccessCognitoDirectory,
+    AccessOAuthService,
+    AccessServiceAuthGuard,
+  ],
 })
 export class AccessServerModule {}
