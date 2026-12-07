@@ -58,3 +58,4 @@ export type HelloDTO = z.infer<typeof helloSchema>;
 export * from "./cognito";
 export * from "./cognito-provisioning";
 export * from "./auth-access";
+export * from "./auth-access-registration";

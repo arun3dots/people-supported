@@ -161,4 +161,16 @@ describe('Managed Cognito directory', () => {
       ForceAliasCreation: false,
     });
   });
+
+  it('skips AWS SDK client setup and role checks when delegated to Auth & Access', async () => {
+    process.env.NODE_ENV = 'production';
+    process.env.AUTH_ACCESS_PROVISIONING_DELEGATED = 'true';
+    delete process.env.COGNITO_PROVISIONING_USERNAME_MODE;
+    delete process.env.AWS_CONFIG_FILE;
+    const directory = new ManagedCognitoDirectory(config);
+    expect(directory.requireSettings().poolId).toBe('eu-north-1_Fixture');
+    await expect(
+      directory.ensureIdentity(fixture, 'Delegated Fixture'),
+    ).rejects.toBeInstanceOf(ServiceUnavailableException);
+  });
 });

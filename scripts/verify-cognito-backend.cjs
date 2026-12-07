@@ -152,6 +152,7 @@ async function main() {
     npm("packages/audit-db", "run", "db:generate");
     npm("packages/audit-db", "run", "build");
     npm("packages/schema", "run", "build");
+    npm("packages/auth-access-sdk", "run", "build");
     run(process.execPath, [
       "node_modules/prisma/build/index.js",
       "migrate",
@@ -180,7 +181,12 @@ async function main() {
       "test/cognito-mfa.e2e-spec.ts",
       "test/managed-accounts.e2e-spec.ts",
       "test/managed-account-lifecycle.e2e-spec.ts",
-      ...(withAccess ? ["test/auth-access.e2e-spec.ts"] : []),
+      ...(withAccess
+        ? [
+            "test/auth-access.e2e-spec.ts",
+            "test/auth-access-registration.e2e-spec.ts",
+          ]
+        : []),
     );
   } finally {
     if (

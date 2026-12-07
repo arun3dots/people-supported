@@ -105,7 +105,7 @@ export class ManagedAccountsService {
     input: CreateManagedAccountDTO,
   ) {
     const { poolId, webOrigin } = this.directory.requireSettings();
-    if (this.access?.enrolled(tenantId))
+    if (this.access && (await this.access.isEnrolled(tenantId)))
       this.access.assertStaffAdmin(actor, tenantId);
     const account = await reserveManagedAccount(actor, tenantId, input, poolId);
     await this.reserveAccess(actor, tenantId, account.userId, poolId);
@@ -134,7 +134,7 @@ export class ManagedAccountsService {
     const { poolId } = this.directory.requireSettings();
     const userId = await verifyManagedAccountMailbox(token, poolId);
     if (await linkManagedIdentity(this.directory, userId, this.access)) {
-      await sendManagedInvitation(this.directory, userId, false);
+      await sendManagedInvitation(this.directory, userId, false, this.access);
     }
     return { success: true };
   }
@@ -159,7 +159,13 @@ export class ManagedAccountsService {
             poolId,
             webOrigin,
           );
-        } else await sendManagedInvitation(this.directory, userId, true);
+        } else
+          await sendManagedInvitation(
+            this.directory,
+            userId,
+            true,
+            this.access,
+          );
         break;
       case 'retry':
         if (entry.phase !== 'ProvisionIdentity' && entry.phase !== 'Invite')
@@ -167,10 +173,15 @@ export class ManagedAccountsService {
             'No identity provisioning operation is pending.',
           );
         if (await linkManagedIdentity(this.directory, userId, this.access))
-          await sendManagedInvitation(this.directory, userId, true);
+          await sendManagedInvitation(
+            this.directory,
+            userId,
+            true,
+            this.access,
+          );
         break;
       default:
-        await updateManagedAccess(this.directory, userId, action);
+        await updateManagedAccess(this.directory, userId, action, this.access);
     }
     this.note(
       actor,
@@ -216,7 +227,7 @@ export class ManagedAccountsService {
     userId: string,
     poolId: string,
   ) {
-    if (!this.access?.enrolled(tenantId)) return;
+    if (!this.access || !(await this.access.isEnrolled(tenantId))) return;
     const entry = await this.target(actor, tenantId, userId, poolId);
     try {
       await this.access.reserveStaff(

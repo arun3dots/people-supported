@@ -49,6 +49,11 @@ export function loadCognitoConfig(env: NodeJS.ProcessEnv) {
     throw new Error('Invalid COGNITO_REQUIRE_AMR_MFA.');
   }
 
+  const oauthFlag = env.AUTH_ACCESS_OAUTH_DELEGATED;
+  if (oauthFlag !== undefined && !['true', 'false'].includes(oauthFlag)) {
+    throw new Error('Invalid AUTH_ACCESS_OAUTH_DELEGATED.');
+  }
+  const oauthDelegated = oauthFlag === 'true';
   const pool = readCognitoSetting(
     env,
     'COGNITO_USER_POOL_ID',
@@ -58,31 +63,34 @@ export function loadCognitoConfig(env: NodeJS.ProcessEnv) {
   if (env.COGNITO_REGION && env.COGNITO_REGION !== region) {
     throw new Error('Invalid COGNITO_REGION.');
   }
-  const managed = parseCognitoEndpoint(env, 'COGNITO_MANAGED_LOGIN_URL', '/');
+  const managed =
+    oauthDelegated && !env.COGNITO_MANAGED_LOGIN_URL
+      ? null
+      : parseCognitoEndpoint(env, 'COGNITO_MANAGED_LOGIN_URL', '/');
   let issuer = `https://cognito-idp.${region}.amazonaws.com/${pool}`;
   if (env.COGNITO_TEST_ISSUER !== undefined) {
-    if (env.NODE_ENV !== 'test' || managed.protocol !== 'http:') {
+    if (env.NODE_ENV !== 'test' || (managed && managed.protocol !== 'http:')) {
       throw new Error('Invalid COGNITO_TEST_ISSUER.');
     }
     const fixtureIssuer = parseCognitoEndpoint(env, 'COGNITO_TEST_ISSUER', '/');
-    if (fixtureIssuer.origin !== managed.origin) {
+    if (managed && fixtureIssuer.origin !== managed.origin) {
       throw new Error('Invalid COGNITO_TEST_ISSUER.');
     }
     issuer = fixtureIssuer.origin;
-  } else if (managed.protocol !== 'https:') {
+  } else if (managed && managed.protocol !== 'https:') {
     throw new Error('Invalid COGNITO_MANAGED_LOGIN_URL.');
   }
 
-  const clientId = readCognitoSetting(
-    env,
-    'COGNITO_CLIENT_ID',
-    /^[a-zA-Z0-9_-]{1,128}$/,
-  );
-  const clientSecret = readCognitoSetting(
-    env,
-    'COGNITO_CLIENT_SECRET',
-    /^[a-zA-Z0-9_+./=~-]{16,256}$/,
-  );
+  const clientId = oauthDelegated
+    ? ''
+    : readCognitoSetting(env, 'COGNITO_CLIENT_ID', /^[a-zA-Z0-9_-]{1,128}$/);
+  const clientSecret = oauthDelegated
+    ? ''
+    : readCognitoSetting(
+        env,
+        'COGNITO_CLIENT_SECRET',
+        /^[a-zA-Z0-9_+./=~-]{16,256}$/,
+      );
   const hasSuperAdmin = Boolean(
     env.COGNITO_SUPERADMIN_AUTH_ENABLED === 'true' ||
     env.COGNITO_SUPERADMIN_CALLBACK_URL ||
@@ -100,31 +108,36 @@ export function loadCognitoConfig(env: NodeJS.ProcessEnv) {
   let superAdminTarget: CognitoAppTarget | undefined;
   if (hasSuperAdmin) {
     if (
-      !env.COGNITO_SUPERADMIN_CLIENT_ID ||
-      !env.COGNITO_SUPERADMIN_CLIENT_SECRET ||
       !env.COGNITO_SUPERADMIN_CALLBACK_URL ||
-      !env.COGNITO_SUPERADMIN_SIGN_OUT_URL
+      !env.COGNITO_SUPERADMIN_SIGN_OUT_URL ||
+      (!oauthDelegated &&
+        (!env.COGNITO_SUPERADMIN_CLIENT_ID ||
+          !env.COGNITO_SUPERADMIN_CLIENT_SECRET))
     ) {
       throw new Error(
-        'SuperAdmin Cognito requires dedicated COGNITO_SUPERADMIN_CLIENT_ID, COGNITO_SUPERADMIN_CLIENT_SECRET, COGNITO_SUPERADMIN_CALLBACK_URL, and COGNITO_SUPERADMIN_SIGN_OUT_URL.',
+        'SuperAdmin Cognito requires dedicated callback, sign-out, and client settings.',
       );
     }
-    const superAdminClientId = readCognitoSetting(
-      env,
-      'COGNITO_SUPERADMIN_CLIENT_ID',
-      /^[a-zA-Z0-9_-]{1,128}$/,
-    );
-    const superAdminClientSecret = readCognitoSetting(
-      env,
-      'COGNITO_SUPERADMIN_CLIENT_SECRET',
-      /^[a-zA-Z0-9_+./=~-]{16,256}$/,
-    );
-    if (superAdminClientId === clientId) {
+    const superAdminClientId = oauthDelegated
+      ? ''
+      : readCognitoSetting(
+          env,
+          'COGNITO_SUPERADMIN_CLIENT_ID',
+          /^[a-zA-Z0-9_-]{1,128}$/,
+        );
+    const superAdminClientSecret = oauthDelegated
+      ? ''
+      : readCognitoSetting(
+          env,
+          'COGNITO_SUPERADMIN_CLIENT_SECRET',
+          /^[a-zA-Z0-9_+./=~-]{16,256}$/,
+        );
+    if (!oauthDelegated && superAdminClientId === clientId) {
       throw new Error(
         'COGNITO_SUPERADMIN_CLIENT_ID must differ from COGNITO_CLIENT_ID.',
       );
     }
-    if (superAdminClientSecret === clientSecret) {
+    if (!oauthDelegated && superAdminClientSecret === clientSecret) {
       throw new Error(
         'COGNITO_SUPERADMIN_CLIENT_SECRET must differ from COGNITO_CLIENT_SECRET.',
       );
@@ -179,8 +192,9 @@ export function loadCognitoConfig(env: NodeJS.ProcessEnv) {
       region,
       poolId: pool,
       managedUsersEnabled: managedUsers === 'true',
+      oauthDelegated,
       issuer,
-      managedOrigin: managed.origin,
+      managedOrigin: managed?.origin ?? '',
       redirectUri: webTarget.redirectUri,
       signOutUri: webTarget.signOutUri,
       webOrigin: webTarget.origin,

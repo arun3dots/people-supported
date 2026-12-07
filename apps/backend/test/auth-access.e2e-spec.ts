@@ -3,7 +3,7 @@ import { Test } from '@nestjs/testing';
 import { prisma } from '@repo/db';
 import { accessConsoleSchema } from '@repo/schema';
 import cookieParser from 'cookie-parser';
-import { generateKeyPairSync, randomBytes, randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import request from 'supertest';
 import { AuditDbService } from '../src/audit/audit-db.service';
@@ -22,11 +22,15 @@ import {
   secondToken,
   seedAccessFixture,
   queryAccessFixture,
-  startAccessFixture,
+  startDelegatedAccessEnv,
   assertDisposableAccessDatabases,
   findCookie,
 } from './auth-access-db.fixture';
-import { verifyStaffEnrollment } from './auth-access-staff.fixture';
+import {
+  verifyDelegatedLifecycle,
+  verifyStaffEnrollment,
+} from './auth-access-staff.fixture';
+import { startMockCognitoIdp } from './mock-cognito-idp.fixture';
 import {
   clientId,
   clientSecret,
@@ -54,8 +58,9 @@ describeFixture(
   'Auth & Access with real Cognito sessions and separate disposable databases',
   () => {
     let provider: Awaited<ReturnType<typeof startProvider>>;
+    let mockIdp: Awaited<ReturnType<typeof startMockCognitoIdp>>;
     let product: INestApplication;
-    let access: Awaited<ReturnType<typeof startAccessFixture>>;
+    let access: Awaited<ReturnType<typeof startDelegatedAccessEnv>>;
     let centralMemberId: string;
     let adminCookie: string;
     let memberCookie: string;
@@ -112,36 +117,14 @@ describeFixture(
     beforeAll(async () => {
       assertDisposableAccessDatabases();
       provider = await startProvider();
-      const key = generateKeyPairSync('rsa', {
-        modulusLength: 2048,
-      }).privateKey;
-      Object.assign(process.env, {
-        COGNITO_AUTH_ENABLED: 'true',
-        COGNITO_MANAGED_USERS_ENABLED: 'true',
-        COGNITO_PROVISIONING_ENABLED: 'true',
-        COGNITO_PROVISIONING_USERNAME_MODE: 'alias',
-        COGNITO_MFA_POLICY: 'required',
-        COGNITO_USER_POOL_ID: 'eu-north-1_Fixture',
-        COGNITO_MANAGED_LOGIN_URL: provider.origin,
-        COGNITO_TEST_ISSUER: provider.origin,
-        COGNITO_CLIENT_ID: clientId,
-        COGNITO_CLIENT_SECRET: clientSecret,
-        COGNITO_PILOT_USER_IDS: `${userId},${memberId}`,
-        COGNITO_CALLBACK_URL: 'http://127.0.0.1:4400/api/auth/cognito/callback',
-        COGNITO_SIGN_OUT_URL: `${webOrigin}/login`,
-        COGNITO_APP_PRIVATE_KEY_B64: Buffer.from(
-          key.export({ format: 'pem', type: 'pkcs8' }),
-        ).toString('base64'),
-      });
-      access = await startAccessFixture({
-        [productKey]: token,
-        [secondProduct]: secondToken,
-      });
-      Object.assign(process.env, {
-        AUTH_ACCESS_URL: access.origin,
-        AUTH_ACCESS_SERVICE_TOKEN: token,
-        AUTH_ACCESS_TENANT_IDS: tenantId,
-        AUTH_ACCESS_PRODUCT: productKey,
+      mockIdp = await startMockCognitoIdp('eu-north-1_Fixture');
+      access = await startDelegatedAccessEnv({
+        providerOrigin: provider.origin,
+        idpOrigin: mockIdp.origin,
+        webOrigin,
+        token,
+        clientId,
+        clientSecret,
       });
       const module = await Test.createTestingModule({
         imports: [AuthModule],
@@ -177,6 +160,7 @@ describeFixture(
     afterAll(async () => {
       await product?.close();
       await access?.stop();
+      await mockIdp?.close();
       await provider?.close();
       await prisma.$disconnect();
     });
@@ -325,16 +309,28 @@ describeFixture(
         .expect(201);
     });
 
-    it('enrolls staff through the web API and recovers a confirmed Cognito user after a sync failure', async () => {
-      const staffSubject = await verifyStaffEnrollment(
+    it('enrolls staff via delegated Auth & Access OAuth + provisioning and recovers after sync failure', async () => {
+      const enrolled = await verifyStaffEnrollment(
         productApi(),
         adminCookie,
         memberCookie,
         webOrigin,
+        mockIdp,
         mockSend,
         verificationMail,
       );
-      await permissionGet((await login(staffSubject)).access).expect(200);
+      const staffSession = await login(enrolled.subject);
+      await permissionGet(staffSession.access).expect(200);
+      await verifyDelegatedLifecycle(
+        productApi(),
+        adminCookie,
+        webOrigin,
+        enrolled.userId,
+        staffSession,
+        provider.origin,
+        mockIdp,
+        mockSend,
+      );
     });
 
     it('fails closed when Auth & Access is unavailable', async () => {

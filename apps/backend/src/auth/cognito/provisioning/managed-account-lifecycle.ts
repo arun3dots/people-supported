@@ -3,7 +3,12 @@ import { prisma, type PrismaTransactionClient } from '@repo/db';
 import { clearedCredentials } from '../cognito-identity';
 import { ManagedCognitoDirectory } from './managed-cognito-directory';
 import { lockManagedAccount } from './managed-account-verification';
-import type { AccessClient } from '../../../auth-access/integration/access-client';
+import {
+  ensureRemoteDirectory,
+  operateRemoteDirectory,
+  type DirectoryAccess,
+  type ProvisioningAccess,
+} from './managed-account-directory.util';
 
 async function currentAccount(
   tx: PrismaTransactionClient,
@@ -66,7 +71,7 @@ function failureCode(error: unknown, fallback: string) {
 export async function linkManagedIdentity(
   directory: ManagedCognitoDirectory,
   userId: string,
-  access?: Pick<AccessClient, 'enrolled' | 'completeStaff'>,
+  access?: ProvisioningAccess,
 ) {
   const { poolId, issuer } = directory.requireSettings();
   let failure = 'IDENTITY_PROVISIONING_FAILED';
@@ -78,12 +83,15 @@ export async function linkManagedIdentity(
         if (current.phase !== 'ProvisionIdentity') return;
         if (!current.verifiedAt || !current.accessRequested)
           throw new ConflictException('Account is not ready for provisioning.');
-        const remote = await directory.ensureIdentity(
-          current.identity,
-          current.user.fullName,
-        );
         const tenantId = current.user.tenantId ?? undefined;
-        if (access?.enrolled(tenantId)) {
+        const remote = await ensureRemoteDirectory(
+          directory,
+          current.identity,
+          tenantId,
+          current.user.fullName,
+          access,
+        );
+        if (access && tenantId && (await access.isEnrolled(tenantId))) {
           failure = 'ACCESS_ENROLLMENT_FAILED';
           await access.completeStaff({
             tenantId,
@@ -138,10 +146,11 @@ export async function sendManagedInvitation(
   directory: ManagedCognitoDirectory,
   userId: string,
   resend: boolean,
+  access?: DirectoryAccess,
 ) {
   const { poolId } = directory.requireSettings();
   const startedAt = new Date();
-  const identity = await prisma.$transaction(async (tx) => {
+  const pending = await prisma.$transaction(async (tx) => {
     await lockManagedAccount(tx, userId);
     const current = await currentAccount(tx, userId, poolId);
     if (
@@ -167,9 +176,9 @@ export async function sendManagedInvitation(
         lastError: null,
       },
     });
-    return current.identity;
+    return { identity: current.identity, tenantId: current.user.tenantId };
   });
-  if (!identity) return;
+  if (!pending) return;
 
   let errorCode: string | null = null;
   try {
@@ -185,7 +194,13 @@ export async function sendManagedInvitation(
         ) {
           throw new ConflictException('The invitation was superseded.');
         }
-        await directory.operate(identity, 'invite');
+        await operateRemoteDirectory(
+          directory,
+          pending.identity,
+          pending.tenantId,
+          'invite',
+          access,
+        );
       },
       { timeout: 14_000 },
     );
@@ -212,6 +227,7 @@ export async function updateManagedAccess(
   directory: ManagedCognitoDirectory,
   userId: string,
   action: 'disable' | 'enable' | 'reset-password',
+  access?: DirectoryAccess,
 ) {
   const { poolId, issuer } = directory.requireSettings();
   if (action === 'disable') {
@@ -254,7 +270,13 @@ export async function updateManagedAccess(
       let lastError: string | null = null;
       if (current.identity.subject) {
         try {
-          await directory.operate(current.identity, action);
+          await operateRemoteDirectory(
+            directory,
+            current.identity,
+            current.user.tenantId,
+            action,
+            access,
+          );
         } catch (error) {
           lastError = failureCode(error, 'PROVIDER_ACTION_FAILED');
         }

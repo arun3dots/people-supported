@@ -4,6 +4,7 @@ import {
   NotFoundException,
   BadRequestException,
   Logger,
+  Optional,
 } from '@nestjs/common';
 import { prisma, Tenant, PrismaTransactionClient } from '@repo/db';
 import type {
@@ -20,6 +21,8 @@ import { MailService } from '../common/mail/mail.service';
 import { toJsonValue } from '../common/utils/json.util';
 import { AuditService } from '../audit/audit.service';
 import { PaymentService } from '../payments/payment.service';
+import { AccessClient } from '../auth-access/integration/access-client';
+import { syncTenantStatusToAuthAccess } from './tenant-access-sync.util';
 
 /** Tenant augmented with the subscription payment link (when one was created). */
 type TenantWithPayment = Tenant & { paymentUrl?: string };
@@ -32,6 +35,7 @@ export class TenantsService {
     private mailService: MailService,
     private auditService: AuditService,
     private paymentService: PaymentService,
+    @Optional() private readonly access?: AccessClient,
   ) {}
 
   /**
@@ -550,11 +554,10 @@ export class TenantsService {
       newValue: { status: updatedTenant.status },
     });
 
-    // Handle session invalidation if suspended
+    await syncTenantStatusToAuthAccess(this.access, id, status);
     if (status === 'Suspended' || status === 'Inactive') {
-      // TODO: Invalidate all JWTs for this tenantId
       this.logger.log(
-        `[Session Manager] Invalidating all sessions for tenant: ${id}`,
+        `[Session Manager] Revoked Cognito sessions for tenant: ${id}`,
       );
     }
 

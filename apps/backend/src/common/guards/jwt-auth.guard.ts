@@ -49,8 +49,8 @@ export class JwtAuthGuard extends AuthGuard(['cognito-session', 'jwt']) {
     const url: string = request.url ?? '';
     if (cognitoRequestSession(request as Request)) return true;
     if (
-      this.access?.enrolled(user.tenantId) &&
-      url.split('?')[0] !== '/api/auth/logout'
+      url.split('?')[0] !== '/api/auth/logout' &&
+      (await this.access?.isEnrolled(user.tenantId))
     ) {
       throw new ForbiddenException('Sign in with Cognito for this tenant.');
     }

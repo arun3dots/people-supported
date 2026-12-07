@@ -39,6 +39,7 @@
     "@nestjs/swagger": "^11.2.7",
     "@nestjs/throttler": "^6.7.1",
     "@repo/audit-db": "workspace:^",
+    "@repo/auth-access-sdk": "workspace:*",
     "@repo/db": "workspace:^",
     "@repo/schema": "workspace:*",
     "bcrypt": "^6.0.0",

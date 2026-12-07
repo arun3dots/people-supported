@@ -240,17 +240,35 @@ export class CognitoSessions {
         tenantId: session.tenantId,
       };
     });
-    if (logout.providerRefresh) {
-      try {
-        await this.provider.revoke(logout.providerRefresh, appTarget);
-      } catch {
-        this.logger.warn(
-          'Local Cognito session revoked. Provider revocation failed.',
-        );
-      }
-    }
+    const signOutUrl = this.access?.delegatesOAuth()
+      ? await this.access
+          .revokeOAuth({
+            app: appTarget.app,
+            ...(logout.providerRefresh
+              ? { refreshToken: logout.providerRefresh }
+              : {}),
+          })
+          .then((result) => result.signOutUrl)
+          .catch(() => {
+            this.logger.warn(
+              'Local Cognito session revoked. Central OAuth revocation failed.',
+            );
+            return appTarget.signOutUri;
+          })
+      : await (async () => {
+          if (logout.providerRefresh) {
+            try {
+              await this.provider.revoke(logout.providerRefresh, appTarget);
+            } catch {
+              this.logger.warn(
+                'Local Cognito session revoked. Provider revocation failed.',
+              );
+            }
+          }
+          return this.provider.logoutUrl(appTarget);
+        })();
     return {
-      signOutUrl: this.provider.logoutUrl(appTarget),
+      signOutUrl,
       userId: logout.userId,
       tenantId: logout.tenantId,
     };
