@@ -136,4 +136,29 @@ describe('Managed Cognito directory', () => {
     ).rejects.toBeInstanceOf(ConflictException);
     expect(mockSend).toHaveBeenCalledTimes(1);
   });
+
+  it('uses the verified email when resending invitations in email username mode', async () => {
+    process.env.COGNITO_PROVISIONING_USERNAME_MODE = 'email';
+    mockSend
+      .mockResolvedValueOnce({
+        Username: subject,
+        UserStatus: 'FORCE_CHANGE_PASSWORD',
+        UserAttributes: attributes,
+      })
+      .mockResolvedValueOnce({});
+    await new ManagedCognitoDirectory(config).operate(
+      { ...fixture, subject, providerUsername: subject },
+      'invite',
+    );
+    expect(mockSend.mock.calls[0][0]).toBeInstanceOf(AdminGetUserCommand);
+    const resend = mockSend.mock.calls[1][0] as AdminCreateUserCommand;
+    expect(resend).toBeInstanceOf(AdminCreateUserCommand);
+    expect(resend.input).toMatchObject({
+      UserPoolId: 'eu-north-1_Fixture',
+      Username: fixture.email,
+      MessageAction: 'RESEND',
+      DesiredDeliveryMediums: ['EMAIL'],
+      ForceAliasCreation: false,
+    });
+  });
 });

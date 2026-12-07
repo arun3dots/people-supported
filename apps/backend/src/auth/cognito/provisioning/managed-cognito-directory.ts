@@ -150,6 +150,10 @@ export class ManagedCognitoDirectory {
           await client.send(
             new AdminCreateUserCommand({
               ...input,
+              Username:
+                this.mode === 'email'
+                  ? identity.email
+                  : identity.providerUsername,
               MessageAction: 'RESEND',
               TemporaryPassword: temporaryPassword(),
               DesiredDeliveryMediums: ['EMAIL'],
