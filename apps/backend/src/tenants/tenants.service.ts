@@ -22,7 +22,14 @@ import { toJsonValue } from '../common/utils/json.util';
 import { AuditService } from '../audit/audit.service';
 import { PaymentService } from '../payments/payment.service';
 import { AccessClient } from '../auth-access/integration/access-client';
+import { CognitoConfig } from '../auth/cognito/cognito-config';
 import { syncTenantStatusToAuthAccess } from './tenant-access-sync.util';
+import {
+  createTenantAdminProvisioningRecord,
+  provisionTenantCognitoAdmin,
+  provisionTenantCognitoByTenantId,
+  shouldUseCognitoTenantOnboarding,
+} from './tenant-cognito-onboarding.util';
 
 /** Tenant augmented with the subscription payment link (when one was created). */
 type TenantWithPayment = Tenant & { paymentUrl?: string };
@@ -36,6 +43,7 @@ export class TenantsService {
     private auditService: AuditService,
     private paymentService: PaymentService,
     @Optional() private readonly access?: AccessClient,
+    @Optional() private readonly cognito?: CognitoConfig,
   ) {}
 
   /**
@@ -166,7 +174,7 @@ export class TenantsService {
    * `subscriptionStatus:'unpaid'`.
    */
   private async provisionTenant(
-    dto: CreateTenantDTO,
+    dto: Omit<CreateTenantDTO, 'password'> & { password?: string },
     packageId: string | undefined,
     adminId?: string,
   ): Promise<Tenant> {
@@ -201,18 +209,38 @@ export class TenantsService {
         }
       }
 
-      // Check if the primary contact email is already used by any user
+      const cognitoTarget = shouldUseCognitoTenantOnboarding(
+        this.access,
+        this.cognito,
+      );
+      const email = dto.primaryContactEmail.trim().toLowerCase();
+
+      // Check if the primary contact email is already used by any user or provisioning record
       const existingUser = await prisma.user.findUnique({
-        where: { email: dto.primaryContactEmail },
+        where: { email },
       });
       if (existingUser) {
         throw new ConflictException(
           'Primary contact email is already registered to another account',
         );
       }
+      if (cognitoTarget) {
+        const existingProvision = await prisma.cognitoProvisioning.findUnique({
+          where: { email },
+        });
+        if (existingProvision) {
+          throw new ConflictException(
+            'Primary contact email is already registered to another account',
+          );
+        }
+      } else if (!dto.password || dto.password.length < 8) {
+        throw new BadRequestException('Password must be at least 8 characters');
+      }
 
-      // Hash the provided password
-      const passwordHash = await bcrypt.hash(dto.password, 10);
+      // Hash password only for Legacy accounts (Cognito accounts enforce passwordHash = null)
+      const passwordHash = cognitoTarget
+        ? null
+        : await bcrypt.hash(dto.password!, 10);
       const verificationToken = crypto.randomBytes(32).toString('hex');
 
       return await prisma.$transaction(async (tx: PrismaTransactionClient) => {
@@ -286,16 +314,25 @@ export class TenantsService {
         // 4. Create default Admin user
         const adminUser = await tx.user.create({
           data: {
-            email: dto.primaryContactEmail,
+            email,
             passwordHash,
             fullName: dto.primaryContactName,
             tenantId: tenant.id,
             roleId: adminRoleId,
-            isActive: true,
+            authMode: cognitoTarget ? 'Cognito' : 'Legacy',
+            isActive: !cognitoTarget,
             emailVerified: false,
             verificationToken,
           },
         });
+
+        if (cognitoTarget) {
+          await createTenantAdminProvisioningRecord(tx, {
+            userId: adminUser.id,
+            email,
+            poolId: cognitoTarget.poolId,
+          });
+        }
 
         // 5. Create initial UserProfile for the registered Admin user
         await tx.userProfile.create({
@@ -363,7 +400,7 @@ export class TenantsService {
       throw new NotFoundException('Invalid or expired verification token');
     }
 
-    return prisma.$transaction(async (tx: PrismaTransactionClient) => {
+    await prisma.$transaction(async (tx: PrismaTransactionClient) => {
       // 1. Verify user email
       await tx.user.update({
         where: { id: user.id },
@@ -381,8 +418,47 @@ export class TenantsService {
         });
       }
 
-      return { success: true, email: user.email };
+      if (user.authMode === 'Cognito') {
+        await tx.cognitoProvisioning.updateMany({
+          where: { userId: user.id, verifiedAt: null },
+          data: { verifiedAt: new Date(), phase: 'ProvisionIdentity' },
+        });
+      }
     });
+
+    let cognitoProvisioned: boolean | undefined;
+    const cognitoTarget =
+      user.authMode === 'Cognito' && user.tenantId
+        ? shouldUseCognitoTenantOnboarding(this.access, this.cognito)
+        : null;
+    if (cognitoTarget && this.access && user.tenantId) {
+      const result = await provisionTenantCognitoAdmin(
+        this.access,
+        cognitoTarget.poolId,
+        { tenantId: user.tenantId, userId: user.id },
+      );
+      cognitoProvisioned = result.provisioned && result.invited;
+      if (!cognitoProvisioned && result.lastError) {
+        this.logger.warn(
+          `Cognito tenant admin onboarding incomplete for ${user.tenantId}: ${result.lastError}`,
+        );
+      }
+    }
+
+    return {
+      success: true,
+      email: user.email,
+      ...(cognitoProvisioned !== undefined && { cognitoProvisioned }),
+    };
+  }
+
+  async provisionCognitoAdmin(tenantId: string) {
+    await this.findOne(tenantId);
+    return provisionTenantCognitoByTenantId(
+      this.access,
+      this.cognito,
+      tenantId,
+    );
   }
 
   async findAll(): Promise<Tenant[]> {

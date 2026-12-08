@@ -7,10 +7,11 @@ import { OrganizationDocumentsService } from './organization-documents.service';
 import { TenantOffboardingService } from './tenant-offboarding.service';
 import { TenantOffboardingController } from './tenant-offboarding.controller';
 import { AuditModule } from '../audit/audit.module';
+import { CognitoConfigModule } from '../auth/cognito/cognito-config';
 import { PaymentsModule } from '../payments/payments.module';
 
 @Module({
-  imports: [AuditModule, PaymentsModule],
+  imports: [AuditModule, CognitoConfigModule, PaymentsModule],
   controllers: [
     TenantsController,
     TenantsPublicController,

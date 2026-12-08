@@ -185,6 +185,7 @@ async function main() {
         ? [
             "test/auth-access.e2e-spec.ts",
             "test/auth-access-registration.e2e-spec.ts",
+            "test/auth-access-tenant-onboarding.e2e-spec.ts",
           ]
         : []),
     );

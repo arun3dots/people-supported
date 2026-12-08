@@ -80,6 +80,15 @@ export class TenantsController {
     return this.tenantsService.update(id, updateTenantDto, req.user.userId);
   }
 
+  @Post(':id/provision-cognito')
+  @ApiOperation({
+    summary:
+      'Provision or retry Cognito + Auth & Access admin onboarding for a tenant',
+  })
+  async provisionCognito(@Param('id') id: string) {
+    return this.tenantsService.provisionCognitoAdmin(id);
+  }
+
   @Patch(':id/status')
   async setStatus(
     @Param('id') id: string,

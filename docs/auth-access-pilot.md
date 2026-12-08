@@ -92,6 +92,14 @@ New products and tenants can enroll through private service APIs without CLI `bo
 
 Reusable HTTP/config client code lives in `packages/auth-access-sdk` (`@repo/auth-access-sdk`). Future Cantra products can import `createAuthAccessSdkFromEnv` / `AuthAccessSdk` and follow the [new product integration guide](auth-access-new-app-guide.md) to use `apps/auth-access` with zero Cognito SDK or OIDC dependencies on the product backend.
 
+### Automatic tenant onboarding & SuperAdmin retry
+
+When Supported Living runs with `COGNITO_MANAGED_USERS_ENABLED=true`, `AUTH_ACCESS_PROVISIONING_DELEGATED=true`, and `AUTH_ACCESS_ENROLLMENT_MODE=dynamic` or `all`:
+
+- Creating a tenant (via SuperAdmin or public onboarding) initializes the tenant's first Admin as `authMode: "Cognito"` (`password` is optional on `POST /api/super-admin/tenants`).
+- Verifying the contact email (`GET /api/tenants/verify?token=...`) automatically enrolls the tenant in Auth & Access with default roles (`admin`, `manager`, `nurse`, `carer`), creates the Admin identity in Cognito, assigns `canManage: true`, and sends the Cognito Managed Login invitation.
+- If provisioning or email delivery ever fails partway, a SuperAdmin can trigger `POST /api/super-admin/tenants/:id/provision-cognito` to activate a pending tenant if needed, idempotently complete Cognito + Auth & Access linking, and resend the invite.
+
 ## Roll back
 
 Treat removing an enrolled tenant from the allowlist as an authorization cutover. Reconcile central removals and suspensions with product-local policy, revoke affected sessions, and verify denials before restoring local enforcement. If the Auth service is unavailable and reconciliation is impossible, keep the pilot closed until the service can be restored. The console flag can be turned off independently. Retain the dedicated database and its audit history.
