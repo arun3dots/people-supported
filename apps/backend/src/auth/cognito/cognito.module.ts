@@ -8,6 +8,7 @@ import { CognitoJwtStrategy } from './cognito-jwt.strategy';
 import { CognitoProvider } from './cognito-provider.service';
 import { CognitoSessions } from './cognito-sessions.service';
 import { CognitoController } from './cognito.controller';
+import { CognitoDirectController } from './cognito-direct.controller';
 import {
   ManagedInvitationController,
   ManagedStaffAccountsController,
@@ -27,6 +28,7 @@ import { AccessIntegrationModule } from '../../auth-access/integration/access-in
   ],
   controllers: [
     CognitoController,
+    CognitoDirectController,
     ManagedInvitationController,
     ManagedStaffAccountsController,
     ManagedTenantUsersController,

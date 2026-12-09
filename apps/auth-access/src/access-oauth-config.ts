@@ -17,6 +17,9 @@ export interface ProductOAuthTargets {
 }
 
 export interface AccessOAuthSettings {
+  region: string;
+  poolId: string;
+  directLoginEnabled: boolean;
   issuer: string;
   managedOrigin: string;
   requireAmrMfa: boolean;
@@ -130,8 +133,12 @@ export function loadAccessOAuthConfig(
     throw new Error("Invalid COGNITO_USER_POOL_ID.");
   }
   const region = poolId.split("_")[0];
-  if (env.COGNITO_REGION && env.COGNITO_REGION !== region) {
+  if (!region || (env.COGNITO_REGION && env.COGNITO_REGION !== region)) {
     throw new Error("Invalid COGNITO_REGION.");
+  }
+  const directFlag = env.COGNITO_DIRECT_LOGIN_ENABLED;
+  if (directFlag !== undefined && !["true", "false"].includes(directFlag)) {
+    throw new Error("Invalid COGNITO_DIRECT_LOGIN_ENABLED.");
   }
   const allowLocal = env.NODE_ENV !== "production";
   const managed = parseEndpoint(
@@ -186,6 +193,9 @@ export function loadAccessOAuthConfig(
     products.set(productKey, { web, superadmin });
   }
   return {
+    region,
+    poolId,
+    directLoginEnabled: directFlag === "true",
     issuer,
     managedOrigin: managed.origin,
     requireAmrMfa: env.COGNITO_REQUIRE_AMR_MFA !== "false",

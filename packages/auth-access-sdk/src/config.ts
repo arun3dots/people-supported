@@ -1,4 +1,30 @@
-import { accessServiceTokenSchema, accessSlugSchema, z } from "@repo/schema";
+import {
+  accessServiceTokenSchema,
+  accessSlugSchema,
+  z,
+  type AccessDirectoryIdentity,
+  type AccessRoleCreate,
+  type AccessTenantEnrollResult,
+} from "@repo/schema";
+
+export interface OnboardTenantWithAdminInput {
+  tenantId: string;
+  roles: AccessRoleCreate[];
+  productUserId: string;
+  email: string;
+  fullName: string;
+  roleKey: string;
+  subject?: string | null;
+  providerUsername?: string | null;
+  sendInvite?: boolean;
+}
+
+export interface OnboardTenantWithAdminResult {
+  tenant: AccessTenantEnrollResult;
+  identity: AccessDirectoryIdentity;
+  accessUserId: string;
+  invited: boolean;
+}
 
 export type AuthAccessEnrollmentMode = "allowlist" | "dynamic" | "all";
 

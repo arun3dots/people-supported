@@ -20,12 +20,14 @@ model AccessUser {
   id            String             @id @default(uuid()) @db.Uuid
   issuer        String
   subject       String
+  email         String?
   name          String?
   enabled       Boolean            @default(true)
   revokedBefore DateTime?
   memberships   AccessMembership[]
 
   @@unique([issuer, subject])
+  @@index([issuer, email])
 }
 
 model AccessTenant {
@@ -36,6 +38,7 @@ model AccessTenant {
   roles            AccessRole[]
   memberships      AccessMembership[]
   staffEnrollments AccessStaffEnrollment[]
+  invitations      AccessInvitation[]
 
   @@id([productKey, tenantId])
 }
@@ -109,4 +112,27 @@ model AccessLoginAttempt {
   expiresAt      DateTime @db.Timestamptz(3)
 
   @@index([expiresAt])
+}
+
+model AccessInvitation {
+  id               String       @id @default(uuid()) @db.Uuid
+  productKey       String
+  tenantId         String       @db.Uuid
+  email            String
+  fullName         String
+  roleKey          String
+  tokenHash        String       @unique
+  status           String       @default("Pending")
+  existingIdentity Boolean      @default(false)
+  invitedByUserId  String?      @db.Uuid
+  acceptedBySub    String?
+  expiresAt        DateTime
+  acceptedAt       DateTime?
+  revokedAt        DateTime?
+  createdAt        DateTime     @default(now())
+  updatedAt        DateTime     @updatedAt
+  tenant           AccessTenant @relation(fields: [productKey, tenantId], references: [productKey, tenantId], onDelete: Cascade)
+
+  @@index([productKey, tenantId, status])
+  @@index([productKey, tenantId, email])
 }

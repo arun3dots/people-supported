@@ -171,6 +171,16 @@ export const accessDirectoryIdentitySchema = z
   .object({
     username: z.string().min(1).max(128),
     subject: z.string().uuid(),
+    existing: z.boolean().optional(),
+    confirmed: z.boolean().optional(),
+  })
+  .strict();
+
+export const accessDirectoryOperateResultSchema = z
+  .object({
+    ok: z.literal(true),
+    alreadyConfirmed: z.boolean().optional(),
+    globalDisableSkipped: z.boolean().optional(),
   })
   .strict();
 
@@ -194,6 +204,9 @@ export type AccessDirectoryIdentity = z.infer<
 >;
 export type AccessDirectoryOperate = z.infer<
   typeof accessDirectoryOperateSchema
+>;
+export type AccessDirectoryOperateResult = z.infer<
+  typeof accessDirectoryOperateResultSchema
 >;
 
 export const accessOAuthAppSchema = z.enum(["web", "superadmin"]);

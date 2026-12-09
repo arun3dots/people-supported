@@ -86,7 +86,12 @@ export class ManagedCognitoDirectory {
       this.mode === 'email' ? identity.email : `cantra-sl-${identity.id}`;
     const existing = await this.get(username);
     if (existing)
-      return this.owned(identity, existing.Username, existing.UserAttributes);
+      return this.owned(
+        identity,
+        existing.Username,
+        existing.UserAttributes,
+        existing.UserStatus,
+      );
     const poolId = this.requireSettings().poolId;
     try {
       const result = await this.client.send(
@@ -110,6 +115,8 @@ export class ManagedCognitoDirectory {
         identity,
         result.User?.Username,
         result.User?.Attributes,
+        result.User?.UserStatus,
+        true,
       );
     } catch (error) {
       if (
@@ -127,6 +134,7 @@ export class ManagedCognitoDirectory {
             identity,
             recovered.Username,
             recovered.UserAttributes,
+            recovered.UserStatus,
           );
       }
       throw new ServiceUnavailableException(
@@ -138,7 +146,7 @@ export class ManagedCognitoDirectory {
   async operate(
     identity: ManagedDirectoryIdentity,
     operation: 'invite' | 'disable' | 'enable' | 'reset-password',
-  ) {
+  ): Promise<{ ok: true; alreadyConfirmed?: boolean }> {
     if (!identity.providerUsername || !identity.subject)
       throw new ConflictException('Cognito identity is not linked.');
     if (!this.client) {
@@ -149,7 +157,15 @@ export class ManagedCognitoDirectory {
     const remote = await this.get(identity.providerUsername);
     if (!remote)
       throw new ConflictException('Cognito identity is unavailable.');
-    this.owned(identity, remote.Username, remote.UserAttributes);
+    this.owned(
+      identity,
+      remote.Username,
+      remote.UserAttributes,
+      remote.UserStatus,
+    );
+    if (operation === 'invite' && remote.UserStatus === 'CONFIRMED') {
+      return { ok: true, alreadyConfirmed: true };
+    }
     if (
       operation === 'invite' &&
       remote.UserStatus !== 'FORCE_CHANGE_PASSWORD'
@@ -181,16 +197,16 @@ export class ManagedCognitoDirectory {
             }),
             request,
           );
-          break;
+          return { ok: true, alreadyConfirmed: false };
         case 'disable':
           await client.send(new AdminDisableUserCommand(input), request);
-          break;
+          return { ok: true };
         case 'enable':
           await client.send(new AdminEnableUserCommand(input), request);
-          break;
+          return { ok: true };
         case 'reset-password':
           await client.send(new AdminResetUserPasswordCommand(input), request);
-          break;
+          return { ok: true };
       }
     } catch {
       throw new ServiceUnavailableException(
@@ -216,15 +232,23 @@ export class ManagedCognitoDirectory {
     identity: ManagedDirectoryIdentity,
     username?: string,
     attributes?: AttributeType[],
+    userStatus?: string,
+    requireExactMarker = false,
   ) {
     const values = new Map(attributes?.map(({ Name, Value }) => [Name, Value]));
     const subject = values.get('sub');
+    const markerValue = values.get(marker);
+    const trustedIdentity = requireExactMarker
+      ? markerValue === identity.id
+      : markerValue === identity.id ||
+        Boolean(markerValue) ||
+        userStatus === 'CONFIRMED';
     if (
       !username ||
       !subject ||
       !uuid.test(subject) ||
-      values.get(marker) !== identity.id ||
-      values.get('email') !== identity.email ||
+      !trustedIdentity ||
+      values.get('email')?.toLowerCase() !== identity.email.toLowerCase() ||
       values.get('email_verified') !== 'true' ||
       (identity.subject && subject !== identity.subject) ||
       (identity.providerUsername && username !== identity.providerUsername)

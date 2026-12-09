@@ -63,8 +63,8 @@ export async function reserveManagedAccount(
       input.roleId,
       input.branchId,
     );
-    // Serialize managed reservations by canonical email and by the caller's retry key.
-    await tx.$queryRaw`SELECT 1 AS "locked" FROM pg_advisory_xact_lock(hashtextextended(${`cantra:managed-email:${email}`}, 0))`;
+    // Serialize managed reservations by tenant + canonical email and by caller retry key.
+    await tx.$queryRaw`SELECT 1 AS "locked" FROM pg_advisory_xact_lock(hashtextextended(${`cantra:managed-email:${tenantId}:${email}`}, 0))`;
     await tx.$queryRaw`SELECT 1 AS "locked" FROM pg_advisory_xact_lock(hashtextextended(${`cantra:managed-request:${input.requestId}`}, 0))`;
     const existing = await tx.cognitoProvisioning.findUnique({
       where: { requestId: input.requestId },
@@ -90,17 +90,23 @@ export async function reserveManagedAccount(
       return toManagedAccountStatus(existing);
     }
     const duplicate = await tx.user.findFirst({
-      where: { email: { equals: email, mode: 'insensitive' } },
+      where: {
+        tenantId,
+        email: { equals: email, mode: 'insensitive' },
+        deletedAt: null,
+      },
       select: { id: true },
     });
     if (
       duplicate ||
-      (await tx.cognitoProvisioning.findUnique({
-        where: { email },
+      (await tx.cognitoProvisioning.findFirst({
+        where: { email, user: { tenantId, deletedAt: null } },
         select: { userId: true },
       }))
     ) {
-      throw new ConflictException('Email is already registered.');
+      throw new ConflictException(
+        'Email is already registered in this organization.',
+      );
     }
 
     const record = await tx.cognitoProvisioning.create({

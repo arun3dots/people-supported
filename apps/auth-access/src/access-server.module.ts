@@ -38,6 +38,9 @@ import {
 } from "@repo/schema";
 import { ZodValidationPipe } from "./zod-validation.pipe";
 import { AccessCognitoDirectory } from "./access-cognito-directory";
+import { AccessDirectAuthController } from "./access-direct-auth.controller";
+import { AccessDirectAuthService } from "./access-direct-auth.service";
+import { AccessInvitationsService } from "./access-invitations";
 import { AccessOAuthService } from "./access-oauth.service";
 import { AccessRegistrationController } from "./access-registration.controller";
 import { AccessServiceAuthGuard } from "./access-service-auth.guard";
@@ -154,8 +157,17 @@ class AccessServerController {
     input: AccessDirectoryOperate,
   ) {
     await this.access.assertEnabledTenant(product, input.tenantId);
-    await this.directory.operate(input);
-    return { ok: true };
+    if (
+      input.operation === "disable" &&
+      (await this.access.hasOtherEnabledMemberships(
+        product,
+        input.tenantId,
+        input.subject,
+      ))
+    ) {
+      return { ok: true, globalDisableSkipped: true };
+    }
+    return this.directory.operate(input);
   }
 
   @Post("oauth/start")
@@ -203,10 +215,16 @@ class AccessServerController {
 }
 
 @Module({
-  controllers: [AccessServerController, AccessRegistrationController],
+  controllers: [
+    AccessServerController,
+    AccessRegistrationController,
+    AccessDirectAuthController,
+  ],
   providers: [
     AccessStore,
     AccessCognitoDirectory,
+    AccessInvitationsService,
+    AccessDirectAuthService,
     AccessOAuthService,
     AccessServiceAuthGuard,
   ],

@@ -11,6 +11,7 @@ import {
   useAccessConsole,
   useAccessConsoleMutation,
 } from "../../../../../lib/queries/role/accessConsole";
+import { AccessUserInviteSection } from "./AccessUserInviteSection";
 
 const labels: Record<string, string> = {
   "riskAssessments.read": "View risk assessments",
@@ -41,6 +42,7 @@ export function AccessConsole() {
       <h1 className="text-2xl font-bold text-slate-900">
         CantraCare Auth &amp; Access
       </h1>
+      <AccessUserInviteSection />
       <div className="grid gap-6 lg:grid-cols-2">
         <section className="space-y-4 rounded-2xl border border-slate-100 bg-white p-6">
           <h2 className="text-lg font-bold text-slate-900">

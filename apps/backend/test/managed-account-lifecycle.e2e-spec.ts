@@ -167,7 +167,7 @@ describeFixture('Managed Cognito lifecycle with a mocked AWS directory', () => {
       linkManagedIdentity(directory, duplicate.userId),
     ).resolves.toBe(false);
     expect(
-      await prisma.user.findUniqueOrThrow({ where: { cognitoSub: subject } }),
+      await prisma.user.findFirstOrThrow({ where: { cognitoSub: subject } }),
     ).toMatchObject({ id: first.userId });
     expect(
       await prisma.user.findUniqueOrThrow({ where: { id: duplicate.userId } }),

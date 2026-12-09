@@ -215,25 +215,23 @@ export class TenantsService {
       );
       const email = dto.primaryContactEmail.trim().toLowerCase();
 
-      // Check if the primary contact email is already used by any user or provisioning record
-      const existingUser = await prisma.user.findUnique({
-        where: { email },
+      // Check email conflicts: Legacy requires global uniqueness; Cognito allows an
+      // existing tenant user to administer a new organization (excluding platform SuperAdmin).
+      const existingUser = await prisma.user.findFirst({
+        where: cognitoTarget
+          ? {
+              tenantId: null,
+              email: { equals: email, mode: 'insensitive' },
+              deletedAt: null,
+            }
+          : { email: { equals: email, mode: 'insensitive' }, deletedAt: null },
       });
       if (existingUser) {
         throw new ConflictException(
           'Primary contact email is already registered to another account',
         );
       }
-      if (cognitoTarget) {
-        const existingProvision = await prisma.cognitoProvisioning.findUnique({
-          where: { email },
-        });
-        if (existingProvision) {
-          throw new ConflictException(
-            'Primary contact email is already registered to another account',
-          );
-        }
-      } else if (!dto.password || dto.password.length < 8) {
+      if (!cognitoTarget && (!dto.password || dto.password.length < 8)) {
         throw new BadRequestException('Password must be at least 8 characters');
       }
 

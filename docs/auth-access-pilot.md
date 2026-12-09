@@ -106,4 +106,10 @@ Treat removing an enrolled tenant from the allowlist as an authorization cutover
 
 ## Pilot boundary
 
-Auth & Access enrollment is connected to the Supported Living Web managed staff flow for enrolled tenants. Tenant creation stays in the product backend. Additional products, mobile integration, and centralizing Cognito invitation delivery remain follow-on work. Product actions outside the registered risk-assessment routes continue under their current role and resource checks.
+Auth & Access enrollment is connected to `/admin/settings/access` (the common Auth & Access Console user invite and role membership UI) as well as Supported Living Web managed staff flows for enrolled tenants. One confirmed Cognito identity can belong to multiple organizations with distinct roles and permissions (`GET /api/auth/organizations` and `POST /api/auth/switch-organization`), and disabling a user in one organization isolates session revocation to that organization while keeping active memberships in other organizations or applications unaffected. Note when deploying `apps/auth-access` migrations on PostgreSQL with separated runtime roles: run `GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE "AccessInvitation" TO cantra_auth_access_runtime;` as the migrator role after `db:migrate:deploy`.
+
+### Native Cognito Login UI (`COGNITO_DIRECT_LOGIN_ENABLED=true`)
+To authenticate directly through our own `/login` UI without redirecting users to AWS Cognito Hosted UI on sign-in or sign-out:
+- Enable `ALLOW_USER_PASSWORD_AUTH` (and keep `ALLOW_REFRESH_TOKEN_AUTH` enabled) in the AWS Cognito App Client authentication flows.
+- Set `COGNITO_DIRECT_LOGIN_ENABLED=true` in `apps/auth-access/.env`, `apps/backend/.env`, `apps/web/.env`, and `apps/superadmin/.env`.
+- Note for multi-org / cross-app shared identities in Cognito Direct mode: Cognito verifies email/password + TOTP directly on `/login` (`NEW_PASSWORD_REQUIRED`, `MFA_SETUP` QR code, `SOFTWARE_TOKEN_MFA`, and Forgot Password reset), while Auth & Access verifies RS256 JWKS and backend issues `HttpOnly` RS256 session cookies cleanly.

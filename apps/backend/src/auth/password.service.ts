@@ -85,7 +85,9 @@ export class PasswordService {
   }
 
   async forgotPassword(email: string): Promise<{ success: boolean }> {
-    const user = await prisma.user.findUnique({ where: { email } });
+    const user = await prisma.user.findFirst({
+      where: { email, authMode: 'Legacy', deletedAt: null },
+    });
     if (!user || !user.isActive) {
       throw new NotFoundException(
         'No active user account found with this email address',
@@ -189,8 +191,8 @@ export class PasswordService {
     }
 
     const targetEmail = record.email || email;
-    const user = await prisma.user.findUnique({
-      where: { email: targetEmail },
+    const user = await prisma.user.findFirst({
+      where: { email: targetEmail, authMode: 'Legacy', deletedAt: null },
     });
     if (!user || user.authMode === 'Cognito') {
       throw new UnauthorizedException('User account not found');

@@ -181,6 +181,7 @@ export async function sendManagedInvitation(
   if (!pending) return;
 
   let errorCode: string | null = null;
+  let alreadyConfirmed = false;
   try {
     // Hold the row through the provider call to avoid out-of-order disable/enable operations.
     await prisma.$transaction(
@@ -194,13 +195,14 @@ export async function sendManagedInvitation(
         ) {
           throw new ConflictException('The invitation was superseded.');
         }
-        await operateRemoteDirectory(
+        const opResult = await operateRemoteDirectory(
           directory,
           pending.identity,
           pending.tenantId,
           'invite',
           access,
         );
+        alreadyConfirmed = Boolean(opResult?.alreadyConfirmed);
       },
       { timeout: 14_000 },
     );
@@ -216,7 +218,11 @@ export async function sendManagedInvitation(
       invitationDelivery: 'Sending',
     },
     data: {
-      ...(errorCode ? {} : { phase: 'Invited' }),
+      ...(errorCode
+        ? {}
+        : alreadyConfirmed
+          ? { phase: 'Activated', activatedAt: new Date() }
+          : { phase: 'Invited' }),
       invitationDelivery: errorCode ? 'Failed' : 'Sent',
       lastError: errorCode,
     },
@@ -238,7 +244,13 @@ export async function updateManagedAccess(
         where: { id: userId },
         data: { isActive: false },
       });
-      await revokeManagedAccess(tx, userId, issuer, current.identity.subject);
+      await revokeManagedAccess(
+        tx,
+        userId,
+        issuer,
+        current.identity.subject,
+        'session',
+      );
       await tx.cognitoProvisioning.update({
         where: { userId },
         data: {
@@ -266,7 +278,13 @@ export async function updateManagedAccess(
         );
       }
       if (action === 'reset-password')
-        await revokeManagedAccess(tx, userId, issuer, current.identity.subject);
+        await revokeManagedAccess(
+          tx,
+          userId,
+          issuer,
+          current.identity.subject,
+          'global',
+        );
       let lastError: string | null = null;
       if (current.identity.subject) {
         try {
@@ -306,13 +324,27 @@ async function revokeManagedAccess(
   userId: string,
   issuer: string,
   subject: string | null,
+  scope: 'session' | 'global',
 ) {
   const now = new Date();
   if (subject) {
-    await tx.$executeRaw`INSERT INTO "CognitoRevocation" ("issuer", "subject", "revokedBefore")
+    const otherActive =
+      scope === 'global'
+        ? 0
+        : await tx.user.count({
+            where: {
+              cognitoSub: subject,
+              id: { not: userId },
+              isActive: true,
+              deletedAt: null,
+            },
+          });
+    if (otherActive === 0) {
+      await tx.$executeRaw`INSERT INTO "CognitoRevocation" ("issuer", "subject", "revokedBefore")
       VALUES (${issuer}, ${subject}, ${now})
       ON CONFLICT ("issuer", "subject") DO UPDATE SET "revokedBefore" =
       GREATEST("CognitoRevocation"."revokedBefore", EXCLUDED."revokedBefore")`;
+    }
   }
   await tx.cognitoSession.updateMany({
     where: { userId, revokedAt: null },

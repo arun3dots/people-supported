@@ -206,7 +206,7 @@ export async function provisionTenantCognitoAdmin(
   ]);
 
   try {
-    await access.operateDirectory({
+    const opResult = await access.operateDirectory({
       tenantId: input.tenantId,
       productUserId: user.id,
       email: user.email,
@@ -214,10 +214,12 @@ export async function provisionTenantCognitoAdmin(
       providerUsername: identity.username,
       operation: 'invite',
     });
+    const nextPhase = opResult?.alreadyConfirmed ? 'Activated' : 'Invited';
     await prisma.cognitoProvisioning.update({
       where: { userId: user.id },
       data: {
-        phase: 'Invited',
+        phase: nextPhase,
+        ...(opResult?.alreadyConfirmed ? { activatedAt: new Date() } : {}),
         invitationDelivery: 'Sent',
         lastError: null,
         lastActionAt: new Date(),
@@ -227,7 +229,7 @@ export async function provisionTenantCognitoAdmin(
       provisioned: true,
       invited: true,
       subject: identity.subject,
-      phase: 'Invited',
+      phase: nextPhase,
     };
   } catch {
     await prisma.cognitoProvisioning.update({

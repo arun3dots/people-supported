@@ -65,8 +65,10 @@ export default function VerifyInvitationPage() {
       {state === "verified" && (
         <>
           <p role="status">
-            Email confirmed. Check your inbox for the Managed Login invitation.
-            If it does not arrive, contact your administrator.
+            Email confirmed. If you are new to Cantra, check your inbox for
+            your Managed Login invitation. If you already have a Cantra Managed
+            Login account in another organization or application, you can sign
+            in right away with your existing account.
           </p>
           <Link href="/login" className="font-medium text-slate-800 underline">
             Back to sign in

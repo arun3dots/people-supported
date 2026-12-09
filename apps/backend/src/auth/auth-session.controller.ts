@@ -3,6 +3,7 @@ import {
   Controller,
   ExecutionContext,
   ForbiddenException,
+  Get,
   Header,
   Injectable,
   Post,
@@ -12,11 +13,15 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
+import { prisma } from '@repo/db';
 import {
   refreshTokenSchema,
   type RefreshTokenDTO,
   switchBranchSchema,
   type SwitchBranchDTO,
+  switchOrganizationSchema,
+  type SwitchOrganizationDTO,
+  type UserOrganizationsResponseDTO,
 } from '@repo/schema';
 import type { Request, Response } from 'express';
 import { AuditService } from '../audit/audit.service';
@@ -261,5 +266,82 @@ export class AuthSessionController {
       ACCESS_COOKIE_OPTIONS(secure),
     );
     return { success: true, activeBranchId: result.activeBranchId };
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Get('organizations')
+  @Header('Cache-Control', 'no-store')
+  async organizations(
+    @Req() req: AuthenticatedRequest,
+  ): Promise<UserOrganizationsResponseDTO> {
+    const session = cognitoRequestSession(req);
+    if (session) {
+      const expectedApp =
+        req.user.roleName === 'SuperAdmin' && !req.user.tenantId
+          ? 'superadmin'
+          : 'web';
+      return this.cognito.listOrganizations(
+        session,
+        req.user.userId,
+        expectedApp,
+      );
+    }
+    if (!req.user.tenantId) {
+      return { currentTenantId: null, organizations: [] };
+    }
+    const tenant = await prisma.tenant.findUnique({
+      where: { id: req.user.tenantId },
+      select: { name: true },
+    });
+    return {
+      currentTenantId: req.user.tenantId,
+      organizations: tenant
+        ? [
+            {
+              tenantId: req.user.tenantId,
+              tenantName: tenant.name,
+              roleName: req.user.roleName,
+              userId: req.user.userId,
+              active: true,
+            },
+          ]
+        : [],
+    };
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Post('switch-organization')
+  @Header('Cache-Control', 'no-store')
+  async switchOrganization(
+    @Body(new ZodValidationPipe(switchOrganizationSchema))
+    dto: SwitchOrganizationDTO,
+    @Req() req: AuthenticatedRequest,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const session = cognitoRequestSession(req);
+    if (!session) {
+      throw new ForbiddenException(
+        'Organization switching requires Managed Login.',
+      );
+    }
+    const target = this.checkOrigin(req);
+    const secure = isSecureCookieRequest(req, target.secure);
+    const result = await this.cognito.switchOrganization(
+      session,
+      req.user.userId,
+      dto.tenantId,
+      target.app,
+    );
+    clearStaleDomainCookies(res, req, secure);
+    res.cookie(
+      'access_token',
+      result.accessToken,
+      ACCESS_COOKIE_OPTIONS(secure),
+    );
+    return {
+      success: true,
+      tenantId: result.tenantId,
+      activeBranchId: result.activeBranchId,
+    };
   }
 }

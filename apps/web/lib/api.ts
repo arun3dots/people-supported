@@ -76,7 +76,9 @@ export async function makeAPICall<T>(
   // refresh call itself, to avoid an infinite loop.
   const isAuthFlowRequest =
     endpoint.includes("/auth/") &&
-    !endpoint.includes("/auth/switch-branch");
+    !endpoint.includes("/auth/switch-branch") &&
+    !endpoint.includes("/auth/switch-organization") &&
+    !endpoint.includes("/auth/organizations");
   if (
     response.status === 401 &&
     !endpoint.includes("/auth/refresh") &&

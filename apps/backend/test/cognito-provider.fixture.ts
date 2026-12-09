@@ -239,6 +239,46 @@ export async function startProvider() {
     },
     refreshCount: () => refreshCount,
     revoked: () => revoked,
+    signDirectTokens(input: {
+      sub: string;
+      email: string;
+      clientId: string;
+      includeMfaClaims: boolean;
+    }) {
+      const authTime = Math.floor(Date.now() / 1000);
+      const options = {
+        privateKey,
+        algorithm: 'RS256' as const,
+        keyid: kid,
+        expiresIn: 300,
+        issuer: origin,
+        subject: input.sub,
+      };
+      const mfaClaims = input.includeMfaClaims
+        ? { amr: ['pwd', 'otp', 'mfa'], acr: 'urn:cognito:loa:3' }
+        : {};
+      return {
+        IdToken: jwt.sign(
+          {
+            token_use: 'id',
+            auth_time: authTime,
+            email: input.email,
+            email_verified: true,
+            aud: input.clientId,
+            ...mfaClaims,
+          },
+          options,
+        ),
+        AccessToken: jwt.sign(
+          {
+            token_use: 'access',
+            client_id: input.clientId,
+            ...mfaClaims,
+          },
+          options,
+        ),
+      };
+    },
     close: () =>
       new Promise<void>((resolve, reject) =>
         server.close((error) => (error ? reject(error) : resolve())),

@@ -16,6 +16,7 @@ import type {
   AccessDirectoryEnsure,
   AccessDirectoryIdentity,
   AccessDirectoryOperate,
+  AccessDirectoryOperateResult,
 } from "@repo/schema";
 import { randomBytes } from "node:crypto";
 import { devNull } from "node:os";
@@ -104,6 +105,28 @@ export class AccessCognitoDirectory {
     });
   }
 
+  async findSubjectByEmail(email: string): Promise<string | null> {
+    if (!this.enabled || !this.poolId || !this.client || this.mode !== "email") {
+      return null;
+    }
+    const normalized = email.trim().toLowerCase();
+    const remote = await this.get(this.poolId, this.client, normalized);
+    if (!remote) return null;
+    const values = new Map(
+      remote.UserAttributes?.map(({ Name, Value }) => [Name, Value]),
+    );
+    const subject = values.get("sub");
+    if (
+      !subject ||
+      !uuidPattern.test(subject) ||
+      values.get("email")?.toLowerCase() !== normalized ||
+      values.get("email_verified") !== "true"
+    ) {
+      return null;
+    }
+    return subject;
+  }
+
   async ensureIdentity(
     productKey: string,
     input: AccessDirectoryEnsure,
@@ -115,7 +138,11 @@ export class AccessCognitoDirectory {
       this.mode === "email" ? email : `${prefix}-${input.productUserId}`;
     const existing = await this.get(poolId, client, username);
     if (existing) {
-      return this.owned(input, email, existing.Username, existing.UserAttributes);
+      return {
+        ...this.owned(input, email, existing.Username, existing.UserAttributes, existing.UserStatus),
+        existing: true,
+        confirmed: existing.UserStatus === "CONFIRMED",
+      };
     }
     try {
       const result = await client.send(
@@ -135,30 +162,23 @@ export class AccessCognitoDirectory {
         }),
         { abortSignal: AbortSignal.timeout(4500) },
       );
-      return this.owned(
-        input,
-        email,
-        result.User?.Username,
-        result.User?.Attributes,
-      );
+      return {
+        ...this.owned(input, email, result.User?.Username, result.User?.Attributes, result.User?.UserStatus, true),
+        existing: false,
+        confirmed: false,
+      };
     } catch (error) {
-      if (
-        error instanceof ConflictException ||
-        errorName(error) === "AliasExistsException"
-      ) {
-        throw new ConflictException(
-          "Cognito identity conflicts with this reservation.",
-        );
+      if (error instanceof ConflictException || errorName(error) === "AliasExistsException") {
+        throw new ConflictException("Cognito identity conflicts with this reservation.");
       }
       if (errorName(error) === "UsernameExistsException") {
         const recovered = await this.get(poolId, client, username);
         if (recovered) {
-          return this.owned(
-            input,
-            email,
-            recovered.Username,
-            recovered.UserAttributes,
-          );
+          return {
+            ...this.owned(input, email, recovered.Username, recovered.UserAttributes, recovered.UserStatus),
+            existing: true,
+            confirmed: recovered.UserStatus === "CONFIRMED",
+          };
         }
       }
       throw new ServiceUnavailableException(
@@ -167,13 +187,18 @@ export class AccessCognitoDirectory {
     }
   }
 
-  async operate(input: AccessDirectoryOperate): Promise<void> {
+  async operate(
+    input: AccessDirectoryOperate,
+  ): Promise<AccessDirectoryOperateResult> {
     const { poolId, client } = this.requireDirectory();
     const email = input.email.trim().toLowerCase();
     const remote = await this.get(poolId, client, input.providerUsername);
     if (!remote)
       throw new ConflictException("Cognito identity is unavailable.");
-    this.owned(input, email, remote.Username, remote.UserAttributes);
+    this.owned(input, email, remote.Username, remote.UserAttributes, remote.UserStatus);
+    if (input.operation === "invite" && remote.UserStatus === "CONFIRMED") {
+      return { ok: true, alreadyConfirmed: true };
+    }
     if (
       input.operation === "invite" &&
       remote.UserStatus !== "FORCE_CHANGE_PASSWORD"
@@ -199,16 +224,16 @@ export class AccessCognitoDirectory {
             }),
             request,
           );
-          break;
+          return { ok: true, alreadyConfirmed: false };
         case "disable":
           await client.send(new AdminDisableUserCommand(base), request);
-          break;
+          return { ok: true };
         case "enable":
           await client.send(new AdminEnableUserCommand(base), request);
-          break;
+          return { ok: true };
         case "reset-password":
           await client.send(new AdminResetUserPasswordCommand(base), request);
-          break;
+          return { ok: true };
       }
     } catch {
       throw new ServiceUnavailableException(
@@ -251,15 +276,23 @@ export class AccessCognitoDirectory {
     email: string,
     username?: string,
     attributes?: AttributeType[],
+    userStatus?: string,
+    requireExactMarker = false,
   ): AccessDirectoryIdentity {
     const values = new Map(attributes?.map(({ Name, Value }) => [Name, Value]));
     const subject = values.get("sub");
+    const markerValue = values.get(marker);
+    const trustedIdentity = requireExactMarker
+      ? markerValue === input.productUserId
+      : markerValue === input.productUserId ||
+        Boolean(markerValue) ||
+        userStatus === "CONFIRMED";
     if (
       !username ||
       !subject ||
       !uuidPattern.test(subject) ||
-      values.get(marker) !== input.productUserId ||
-      values.get("email") !== email ||
+      !trustedIdentity ||
+      values.get("email")?.toLowerCase() !== email ||
       values.get("email_verified") !== "true" ||
       (input.subject && subject !== input.subject) ||
       (input.providerUsername && username !== input.providerUsername)

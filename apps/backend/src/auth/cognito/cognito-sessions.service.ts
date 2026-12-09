@@ -35,10 +35,14 @@ import {
 } from './cognito-credentials.util';
 import {
   assertNotGloballyRevoked,
-  findLinkedUser,
+  findLinkedUsers,
   recordGlobalRevocation,
-  resolveIdentity,
 } from './cognito-identity';
+import {
+  listCognitoOrganizations,
+  resolveLoginCandidate,
+  switchCognitoOrganization,
+} from './cognito-organizations.util';
 import { CognitoMfaAssuranceException } from './cognito-mfa.util';
 import { CognitoProvider, digest } from './cognito-provider.service';
 import { rotateCognitoSession } from './cognito-refresh.util';
@@ -72,26 +76,14 @@ export class CognitoSessions {
     const settings = this.config.require();
     const app: CognitoAppKey =
       options?.app ?? (options?.requireSuperAdmin ? 'superadmin' : 'web');
-    const linked = await findLinkedUser(identity.subject);
-    const user = resolveIdentity(
-      linked,
+    const candidates = await findLinkedUsers(identity.subject);
+    const { linked, user } = await resolveLoginCandidate(
+      candidates,
       settings,
-      undefined,
-      identity.mfaVerified,
+      identity,
+      { app, requireSuperAdmin: options?.requireSuperAdmin },
+      this.access,
     );
-    if (
-      (options?.requireSuperAdmin || app === 'superadmin') &&
-      (user.roleName !== 'SuperAdmin' || user.tenantId !== undefined)
-    ) {
-      throw new ForbiddenException('SuperAdmin access required.');
-    }
-    await assertNotGloballyRevoked(
-      prisma,
-      settings.issuer,
-      identity.subject,
-      identity.authenticatedAt,
-    );
-    await this.access?.check(user, { ...identity, issuer: settings.issuer });
     const id = randomUUID();
     const browserRefresh = issueRefresh(id);
     const session = await persistCognitoSession(
@@ -152,6 +144,37 @@ export class CognitoSessions {
       result.user,
       result.browserRefresh,
       result.app,
+    );
+  }
+
+  async listOrganizations(
+    id: string,
+    userId: string,
+    expectedApp?: CognitoAppKey,
+  ) {
+    return listCognitoOrganizations(
+      id,
+      userId,
+      this.config.require(),
+      expectedApp,
+      this.access,
+    );
+  }
+
+  async switchOrganization(
+    id: string,
+    userId: string,
+    targetTenantId: string,
+    expectedApp?: CognitoAppKey,
+  ) {
+    return switchCognitoOrganization(
+      id,
+      userId,
+      targetTenantId,
+      this.config.require(),
+      this.jwt,
+      expectedApp,
+      this.access,
     );
   }
 

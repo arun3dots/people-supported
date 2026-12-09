@@ -1,4 +1,5 @@
 import { Button, Text } from "@repo/ui/components/ui";
+import { CognitoDirectLoginForm } from "./components/CognitoDirectLoginForm";
 import { CognitoLoginContinuation } from "./components/CognitoLoginContinuation";
 import { LoginForm } from "./components/LoginForm";
 import { LoginHero } from "./components/LoginHero";
@@ -33,6 +34,8 @@ export default async function LoginPage({
     process.env.COGNITO_AUTH_ENABLED === "true" &&
     (process.env.COGNITO_SUPERADMIN_AUTH_ENABLED === "true" ||
       Boolean(process.env.COGNITO_SUPERADMIN_CALLBACK_URL));
+  const directEnabled =
+    enabled && process.env.COGNITO_DIRECT_LOGIN_ENABLED === "true";
   const legacyEnabled =
     !enabled || process.env.LEGACY_AUTH_ENABLED !== "false";
   const params = await searchParams;
@@ -97,11 +100,15 @@ export default async function LoginPage({
                   nextPath={nextPath}
                 />
               )}
-              <Button asChild variant="outline" size="lg" className="w-full">
-                <a href={`/api${COGNITO_SUPERADMIN_START_PATH}`}>
-                  Sign in with Cognito
-                </a>
-              </Button>
+              {directEnabled ? (
+                <CognitoDirectLoginForm nextPath={nextPath} />
+              ) : (
+                <Button asChild variant="outline" size="lg" className="w-full">
+                  <a href={`/api${COGNITO_SUPERADMIN_START_PATH}`}>
+                    Sign in with Cognito
+                  </a>
+                </Button>
+              )}
             </div>
           )}
 
@@ -112,7 +119,7 @@ export default async function LoginPage({
             />
           )}
 
-          {enabled && legacyEnabled && (
+          {enabled && legacyEnabled && !directEnabled && (
             <div className="relative flex items-center py-1">
               <div className="flex-grow border-t border-slate-200" />
               <span className="mx-3 shrink-0 text-xs font-medium uppercase tracking-wider text-slate-400">
@@ -122,7 +129,7 @@ export default async function LoginPage({
             </div>
           )}
 
-          {legacyEnabled && <LoginForm />}
+          {legacyEnabled && !directEnabled && <LoginForm />}
         </div>
       </div>
 

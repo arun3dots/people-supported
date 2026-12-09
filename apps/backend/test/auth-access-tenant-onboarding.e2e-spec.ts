@@ -173,8 +173,8 @@ describeFixture(
       const newTenantId = (created.body as { id: string }).id;
       expect(created.body).toMatchObject({ status: 'Pending' });
 
-      const pendingAdmin = await prisma.user.findUniqueOrThrow({
-        where: { email: adminEmail },
+      const pendingAdmin = await prisma.user.findFirstOrThrow({
+        where: { tenantId: newTenantId, email: adminEmail },
         include: { cognitoProvisioning: true },
       });
       expect(pendingAdmin.authMode).toBe('Cognito');
