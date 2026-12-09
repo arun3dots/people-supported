@@ -186,6 +186,11 @@ export const updateTenantSchema = z.object({
 });
 
 export const superAdminCreateTenantSchema = createTenantSchema.extend({
+  password: z
+    .string()
+    .min(8, "Password must be at least 8 characters")
+    .or(z.literal(""))
+    .optional(),
   customPackage: customPackageSchema.optional(),
 });
 

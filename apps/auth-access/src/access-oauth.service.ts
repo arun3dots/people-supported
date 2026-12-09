@@ -27,6 +27,8 @@ import {
   AccessMfaAssuranceException,
   verifyCognitoMfaAssurance,
 } from "./access-mfa.util";
+import { AccessDirectAuthService } from "./access-direct-auth.service";
+import { DIRECT_REFRESH_PREFIX } from "./access-direct-auth.util";
 import {
   loadAccessOAuthConfig,
   type OAuthClientTarget,
@@ -67,7 +69,10 @@ export class AccessOAuthService {
   private readonly settings = loadAccessOAuthConfig(process.env);
   private readonly jwks = new AccessJwksVerifier();
 
-  constructor(private readonly store: AccessStore) {}
+  constructor(
+    private readonly store: AccessStore,
+    private readonly direct: AccessDirectAuthService,
+  ) {}
 
   async start(
     productKey: string,
@@ -148,6 +153,13 @@ export class AccessOAuthService {
       input.refreshToken,
       settings.encryptionKey,
     );
+    if (currentRefresh.startsWith(DIRECT_REFRESH_PREFIX)) {
+      return this.direct.refreshDirect(
+        target,
+        currentRefresh.slice(DIRECT_REFRESH_PREFIX.length),
+        input.subject,
+      );
+    }
     const next = await this.exchangeTokens(
       {
         grant_type: "refresh_token",
@@ -171,20 +183,32 @@ export class AccessOAuthService {
     input: AccessOAuthRevoke,
   ): Promise<AccessOAuthRevokeResult> {
     const { settings, target } = this.resolveTarget(productKey, input.app);
+    let isDirect = false;
     if (input.refreshToken) {
       try {
-        const rawRefresh = unsealValue(
+        const unsealed = unsealValue(
           input.refreshToken,
           settings.encryptionKey,
         );
-        await this.providerRequest(
-          "/oauth2/revoke",
-          { token: rawRefresh },
-          target,
-        );
+        if (unsealed.startsWith(DIRECT_REFRESH_PREFIX)) {
+          isDirect = true;
+          await this.direct.revokeDirect(
+            target,
+            unsealed.slice(DIRECT_REFRESH_PREFIX.length),
+          );
+        } else {
+          await this.providerRequest(
+            "/oauth2/revoke",
+            { token: unsealed },
+            target,
+          );
+        }
       } catch {
         // Keep logout idempotent if provider revocation fails or token is stale.
       }
+    }
+    if (isDirect || settings.directLoginEnabled) {
+      return { signOutUrl: target.signOutUri };
     }
     const url = new URL("/logout", settings.managedOrigin);
     url.search = new URLSearchParams({

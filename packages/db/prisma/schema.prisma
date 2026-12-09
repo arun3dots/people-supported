@@ -358,11 +358,11 @@ model Bed {
 
 model User {
   id                     String                  @id @default(uuid())
-  cognitoSub             String?                 @unique
+  cognitoSub             String?
   authMode               UserAuthMode            @default(Legacy)
   tenantId               String?
   roleId                 String
-  email                  String                  @unique
+  email                  String
   passwordHash           String?
   passwordChangedAt      DateTime?               @default(now())
   fullName               String
@@ -432,6 +432,11 @@ model User {
   staffAppraisals        StaffAppraisal[]        @relation("StaffAppraisals")
   appraiserSessions      StaffAppraisal[]        @relation("AppraiserSessions")
   leaveRequests          LeaveRequest[]
+
+  @@unique([tenantId, email])
+  @@unique([tenantId, cognitoSub])
+  @@index([email])
+  @@index([cognitoSub])
 }
 
 enum UserAuthMode {
@@ -457,7 +462,7 @@ enum CognitoDeliveryState {
 model CognitoProvisioning {
   userId                String                 @id
   requestId             String                 @unique
-  email                 String                 @unique
+  email                 String
   poolId                String
   providerUsername      String?
   accessRequested       Boolean                @default(true)
@@ -471,6 +476,8 @@ model CognitoProvisioning {
   lastActionAt          DateTime?              @db.Timestamptz(3)
   lastError             String?
   user                  User                   @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@index([email])
 }
 
 model CognitoLoginAttempt {

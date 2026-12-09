@@ -112,6 +112,31 @@ export const switchBranchSchema = z.object({
 
 export type SwitchBranchDTO = z.infer<typeof switchBranchSchema>;
 
+export const switchOrganizationSchema = z.object({
+  tenantId: z.string().uuid("Invalid organization ID"),
+});
+
+export type SwitchOrganizationDTO = z.infer<typeof switchOrganizationSchema>;
+
+export const userOrganizationSchema = z.object({
+  tenantId: z.string().uuid(),
+  tenantName: z.string(),
+  roleName: z.string(),
+  userId: z.string().uuid(),
+  active: z.boolean(),
+});
+
+export type UserOrganizationDTO = z.infer<typeof userOrganizationSchema>;
+
+export const userOrganizationsResponseSchema = z.object({
+  currentTenantId: z.string().uuid().nullable(),
+  organizations: z.array(userOrganizationSchema),
+});
+
+export type UserOrganizationsResponseDTO = z.infer<
+  typeof userOrganizationsResponseSchema
+>;
+
 export const refreshTokenSchema = z.object({
   refreshToken: z.string().optional(),
 });

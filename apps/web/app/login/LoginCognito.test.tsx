@@ -64,6 +64,18 @@ describe("/login Cognito integration", () => {
     expect(screen.queryByRole("form", { name: "Legacy password form" })).toBeNull();
   });
 
+  it("hides AWS Hosted UI redirect and shows native email sign-in when direct login is enabled", async () => {
+    process.env.COGNITO_AUTH_ENABLED = "true";
+    process.env.COGNITO_DIRECT_LOGIN_ENABLED = "true";
+    process.env.LEGACY_AUTH_ENABLED = "false";
+
+    render(await LoginPage({ searchParams: Promise.resolve({}) }));
+    expect(screen.queryByRole("link", { name: /Sign in with Cognito/i })).toBeNull();
+    expect(screen.getByLabelText(/Email Address/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/^Password$/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Sign In/i })).toBeInTheDocument();
+  });
+
   it("renders specific alerts for MFA failure, disabled accounts, and session expiry", async () => {
     process.env.COGNITO_AUTH_ENABLED = "true";
 

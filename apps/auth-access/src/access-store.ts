@@ -40,9 +40,12 @@ import {
   canDelegate,
   canEditMember,
   canEditRole,
+  consumeLoginAttemptTx,
+  hasOtherEnabledMembershipsTx,
   requireManager,
   resolveActor,
   snapshot,
+  storeLoginAttemptTx,
   type Manager,
   type Tx,
 } from "./access-store.helpers";
@@ -70,6 +73,24 @@ export class AccessStore implements OnModuleInit, OnModuleDestroy {
     if (!tenant?.enabled) {
       throw new ForbiddenException("Tenant is unavailable.");
     }
+  }
+
+  hasOtherEnabledMemberships(
+    productKey: string,
+    tenantId: string,
+    subject: string,
+  ): Promise<boolean> {
+    return hasOtherEnabledMembershipsTx(this.db, productKey, tenantId, subject);
+  }
+
+  runRead<T>(operation: (tx: Tx) => Promise<T>): Promise<T> {
+    return this.db.$transaction(operation, {
+      isolationLevel: "RepeatableRead",
+    });
+  }
+
+  runSerializable<T>(operation: (tx: Tx) => Promise<T>): Promise<T> {
+    return this.enroll(operation);
   }
 
   syncProduct(productKey: string, input: AccessProductSync) {
@@ -107,7 +128,7 @@ export class AccessStore implements OnModuleInit, OnModuleDestroy {
     );
   }
 
-  async storeLoginAttempt(data: {
+  storeLoginAttempt(data: {
     stateHash: string;
     productKey: string;
     appKey: string;
@@ -116,33 +137,16 @@ export class AccessStore implements OnModuleInit, OnModuleDestroy {
     sealedVerifier: string;
     expiresAt: Date;
   }) {
-    const now = new Date();
-    await this.db.$transaction([
-      this.db.accessLoginAttempt.deleteMany({
-        where: { expiresAt: { lte: now } },
-      }),
-      this.db.accessLoginAttempt.create({ data }),
-    ]);
+    return storeLoginAttemptTx(this.db, data);
   }
 
-  async consumeLoginAttempt(where: {
+  consumeLoginAttempt(where: {
     stateHash: string;
     productKey: string;
     appKey: string;
     bindingHash: string;
   }) {
-    const now = new Date();
-    return this.db.$transaction(async (tx) => {
-      const attempt = await tx.accessLoginAttempt.findFirst({
-        where: { ...where, expiresAt: { gt: now } },
-        select: { nonceHash: true, sealedVerifier: true },
-      });
-      if (!attempt) return null;
-      const deleted = await tx.accessLoginAttempt.deleteMany({
-        where: { ...where, expiresAt: { gt: now } },
-      });
-      return deleted.count === 1 ? attempt : null;
-    });
+    return consumeLoginAttemptTx(this.db, where);
   }
 
   reserveStaff(product: string, input: ReserveAccessStaff) {

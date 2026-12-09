@@ -5,15 +5,14 @@ import {
 } from 'node:http';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
+import {
+  createDirectAuthMockHandler,
+  type DirectAuthMockOptions,
+  type StoredMockCognitoUser,
+} from './mock-cognito-direct.fixture';
 
 type Attribute = { Name: string; Value: string };
-type StoredUser = {
-  username: string;
-  sub: string;
-  email: string;
-  attributes: Attribute[];
-  status: string;
-};
+type StoredUser = StoredMockCognitoUser;
 
 function readBody(req: IncomingMessage): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -37,12 +36,18 @@ function sendJson(
   res.end(JSON.stringify(body));
 }
 
-export async function startMockCognitoIdp(expectedPoolId: string) {
+export async function startMockCognitoIdp(
+  expectedPoolId: string,
+  directOptions?: DirectAuthMockOptions,
+) {
   const byUsername = new Map<string, StoredUser>();
   const byEmail = new Map<string, StoredUser>();
   const subjectOverrides = new Map<string, string>();
   const messages: string[] = [];
   const operations: string[] = [];
+  const direct = directOptions
+    ? createDirectAuthMockHandler(byEmail, directOptions, sendJson)
+    : null;
 
   const server = createServer((req, res) => {
     void (async () => {
@@ -54,7 +59,10 @@ export async function startMockCognitoIdp(expectedPoolId: string) {
         MessageAction?: string;
         ForceAliasCreation?: boolean;
         UserAttributes?: Attribute[];
-      };
+      } & Record<string, unknown>;
+      if (op && direct?.handle(op, payload, res)) {
+        return;
+      }
       if (payload.UserPoolId !== expectedPoolId) {
         sendJson(
           res,
@@ -209,6 +217,21 @@ export async function startMockCognitoIdp(expectedPoolId: string) {
     },
     getSubject(email: string) {
       return byEmail.get(email.trim().toLowerCase())?.sub;
+    },
+    confirmUser(email: string) {
+      const stored = byEmail.get(email.trim().toLowerCase());
+      if (!stored) throw new Error(`Missing mock Cognito user for ${email}.`);
+      stored.status = 'CONFIRMED';
+      return stored.sub;
+    },
+    setTempPassword(email: string, password: string) {
+      direct?.setPassword(email, password);
+    },
+    setBypassMfa(email: string) {
+      direct?.setBypassMfa(email);
+    },
+    directRevokedCount() {
+      return direct?.revokedCount() ?? 0;
     },
     async close() {
       await new Promise<void>((resolve, reject) =>

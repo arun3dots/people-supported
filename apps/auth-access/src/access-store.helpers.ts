@@ -1,8 +1,9 @@
 import { ForbiddenException } from "@nestjs/common";
 import type { AccessActor, AccessConsole } from "@repo/schema";
-import type { AccessPrisma } from "./access-db";
+import type { AccessPrisma, createAccessDatabase } from "./access-db";
 
 export type Tx = AccessPrisma.TransactionClient;
+export type AccessDatabase = ReturnType<typeof createAccessDatabase>;
 export type Scope = { productKey: string; tenantId: string };
 
 export async function resolveActor(db: Tx, productKey: string, actor: AccessActor) {
@@ -123,4 +124,69 @@ export async function audit(
       changes,
     },
   });
+}
+
+export async function storeLoginAttemptTx(
+  db: AccessDatabase,
+  data: {
+    stateHash: string;
+    productKey: string;
+    appKey: string;
+    bindingHash: string;
+    nonceHash: string;
+    sealedVerifier: string;
+    expiresAt: Date;
+  },
+) {
+  const now = new Date();
+  await db.$transaction([
+    db.accessLoginAttempt.deleteMany({
+      where: { expiresAt: { lte: now } },
+    }),
+    db.accessLoginAttempt.create({ data }),
+  ]);
+}
+
+export async function consumeLoginAttemptTx(
+  db: AccessDatabase,
+  where: {
+    stateHash: string;
+    productKey: string;
+    appKey: string;
+    bindingHash: string;
+  },
+) {
+  const now = new Date();
+  return db.$transaction(async (tx) => {
+    const attempt = await tx.accessLoginAttempt.findFirst({
+      where: { ...where, expiresAt: { gt: now } },
+      select: { nonceHash: true, sealedVerifier: true },
+    });
+    if (!attempt) return null;
+    const deleted = await tx.accessLoginAttempt.deleteMany({
+      where: { ...where, expiresAt: { gt: now } },
+    });
+    return deleted.count === 1 ? attempt : null;
+  });
+}
+
+export async function hasOtherEnabledMembershipsTx(
+  db: AccessDatabase,
+  productKey: string,
+  tenantId: string,
+  subject: string,
+): Promise<boolean> {
+  const product = await db.accessProduct.findUnique({
+    where: { key: productKey },
+    select: { issuer: true },
+  });
+  if (!product) return false;
+  const count = await db.accessMembership.count({
+    where: {
+      enabled: true,
+      user: { issuer: product.issuer, subject, enabled: true },
+      NOT: { productKey, tenantId },
+    },
+  });
+  return count > 0;
 }

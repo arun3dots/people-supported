@@ -92,10 +92,24 @@ New products and tenants can enroll through private service APIs without CLI `bo
 
 Reusable HTTP/config client code lives in `packages/auth-access-sdk` (`@repo/auth-access-sdk`). Future Cantra products can import `createAuthAccessSdkFromEnv` / `AuthAccessSdk` and follow the [new product integration guide](auth-access-new-app-guide.md) to use `apps/auth-access` with zero Cognito SDK or OIDC dependencies on the product backend.
 
+### Automatic tenant onboarding & SuperAdmin retry
+
+When Supported Living runs with `COGNITO_MANAGED_USERS_ENABLED=true`, `AUTH_ACCESS_PROVISIONING_DELEGATED=true`, and `AUTH_ACCESS_ENROLLMENT_MODE=dynamic` or `all`:
+
+- Creating a tenant (via SuperAdmin or public onboarding) initializes the tenant's first Admin as `authMode: "Cognito"` (`password` is optional on `POST /api/super-admin/tenants`).
+- Verifying the contact email (`GET /api/tenants/verify?token=...`) automatically enrolls the tenant in Auth & Access with default roles (`admin`, `manager`, `nurse`, `carer`), creates the Admin identity in Cognito, assigns `canManage: true`, and sends the Cognito Managed Login invitation.
+- If provisioning or email delivery ever fails partway, a SuperAdmin can trigger `POST /api/super-admin/tenants/:id/provision-cognito` to activate a pending tenant if needed, idempotently complete Cognito + Auth & Access linking, and resend the invite.
+
 ## Roll back
 
 Treat removing an enrolled tenant from the allowlist as an authorization cutover. Reconcile central removals and suspensions with product-local policy, revoke affected sessions, and verify denials before restoring local enforcement. If the Auth service is unavailable and reconciliation is impossible, keep the pilot closed until the service can be restored. The console flag can be turned off independently. Retain the dedicated database and its audit history.
 
 ## Pilot boundary
 
-Auth & Access enrollment is connected to the Supported Living Web managed staff flow for enrolled tenants. Tenant creation stays in the product backend. Additional products, mobile integration, and centralizing Cognito invitation delivery remain follow-on work. Product actions outside the registered risk-assessment routes continue under their current role and resource checks.
+Auth & Access enrollment is connected to `/admin/settings/access` (the common Auth & Access Console user invite and role membership UI) as well as Supported Living Web managed staff flows for enrolled tenants. One confirmed Cognito identity can belong to multiple organizations with distinct roles and permissions (`GET /api/auth/organizations` and `POST /api/auth/switch-organization`), and disabling a user in one organization isolates session revocation to that organization while keeping active memberships in other organizations or applications unaffected. Note when deploying `apps/auth-access` migrations on PostgreSQL with separated runtime roles: run `GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE "AccessInvitation" TO cantra_auth_access_runtime;` as the migrator role after `db:migrate:deploy`.
+
+### Native Cognito Login UI (`COGNITO_DIRECT_LOGIN_ENABLED=true`)
+To authenticate directly through our own `/login` UI without redirecting users to AWS Cognito Hosted UI on sign-in or sign-out:
+- Enable `ALLOW_USER_PASSWORD_AUTH` (and keep `ALLOW_REFRESH_TOKEN_AUTH` enabled) in the AWS Cognito App Client authentication flows.
+- Set `COGNITO_DIRECT_LOGIN_ENABLED=true` in `apps/auth-access/.env`, `apps/backend/.env`, `apps/web/.env`, and `apps/superadmin/.env`.
+- Note for multi-org / cross-app shared identities in Cognito Direct mode: Cognito verifies email/password + TOTP directly on `/login` (`NEW_PASSWORD_REQUIRED`, `MFA_SETUP` QR code, `SOFTWARE_TOKEN_MFA`, and Forgot Password reset), while Auth & Access verifies RS256 JWKS and backend issues `HttpOnly` RS256 session cookies cleanly.

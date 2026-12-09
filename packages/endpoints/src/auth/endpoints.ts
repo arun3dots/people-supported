@@ -29,6 +29,13 @@ export const AUTH_ME = "AUTH_ME";
 export const ME = "AUTH_ME";
 export const SWITCH_BRANCH = "SWITCH_BRANCH";
 export const AUTH_SWITCH_BRANCH = "SWITCH_BRANCH";
+export const GET_USER_ORGANIZATIONS = "GET_USER_ORGANIZATIONS";
+export const SWITCH_ORGANIZATION = "SWITCH_ORGANIZATION";
+export const COGNITO_DIRECT_LOGIN = "COGNITO_DIRECT_LOGIN";
+export const COGNITO_DIRECT_RESPOND = "COGNITO_DIRECT_RESPOND";
+export const COGNITO_DIRECT_FORGOT_PASSWORD = "COGNITO_DIRECT_FORGOT_PASSWORD";
+export const COGNITO_DIRECT_CONFIRM_FORGOT_PASSWORD =
+  "COGNITO_DIRECT_CONFIRM_FORGOT_PASSWORD";
 
 const authEndpoints: EndpointDetails = {
   [GET_MANAGED_STAFF]: {
@@ -113,6 +120,30 @@ const authEndpoints: EndpointDetails = {
   },
   [SWITCH_BRANCH]: {
     endpoint: "/auth/switch-branch",
+    requestType: "POST",
+  },
+  [GET_USER_ORGANIZATIONS]: {
+    endpoint: "/auth/organizations",
+    requestType: "GET",
+  },
+  [SWITCH_ORGANIZATION]: {
+    endpoint: "/auth/switch-organization",
+    requestType: "POST",
+  },
+  [COGNITO_DIRECT_LOGIN]: {
+    endpoint: "/auth/cognito/direct/login",
+    requestType: "POST",
+  },
+  [COGNITO_DIRECT_RESPOND]: {
+    endpoint: "/auth/cognito/direct/respond",
+    requestType: "POST",
+  },
+  [COGNITO_DIRECT_FORGOT_PASSWORD]: {
+    endpoint: "/auth/cognito/direct/forgot-password",
+    requestType: "POST",
+  },
+  [COGNITO_DIRECT_CONFIRM_FORGOT_PASSWORD]: {
+    endpoint: "/auth/cognito/direct/confirm-forgot-password",
     requestType: "POST",
   },
 };

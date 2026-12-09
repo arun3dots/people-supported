@@ -3,6 +3,7 @@ import Image from "next/image";
 import { COGNITO_START_PATH } from "@repo/endpoints";
 import { Button } from "@repo/ui/components/ui";
 import { LoginForm } from "./components/LoginForm";
+import { CognitoDirectLoginForm } from "./components/CognitoDirectLoginForm";
 import { CognitoLoginContinuation } from "./components/CognitoLoginContinuation";
 
 export const dynamic = "force-dynamic";
@@ -29,6 +30,8 @@ export default async function LoginPage({
   }>;
 }) {
   const enabled = process.env.COGNITO_AUTH_ENABLED === "true";
+  const directEnabled =
+    enabled && process.env.COGNITO_DIRECT_LOGIN_ENABLED === "true";
   const legacyEnabled = !enabled || process.env.LEGACY_AUTH_ENABLED !== "false";
   const params = await searchParams;
   const cognito = firstParam(params.cognito);
@@ -66,19 +69,25 @@ export default async function LoginPage({
                   {failureMessage}
                 </p>
               )}
-              <Button asChild variant="outline" size="lg" className="w-full">
-                <a href={`/api${COGNITO_START_PATH}`}>Sign in with Cognito</a>
-              </Button>
-              {failureMessage &&
-                process.env.NEXT_PUBLIC_AUTH_ACCESS_CONSOLE_ENABLED ===
-                  "true" && (
-                  <a
-                    className="block text-center text-sm text-slate-700 underline"
-                    href={`/api${COGNITO_START_PATH}?reauthenticate=1`}
-                  >
-                    Sign in again with MFA
-                  </a>
-                )}
+              {directEnabled ? (
+                <CognitoDirectLoginForm nextPath={nextPath} />
+              ) : (
+                <>
+                  <Button asChild variant="outline" size="lg" className="w-full">
+                    <a href={`/api${COGNITO_START_PATH}`}>Sign in with Cognito</a>
+                  </Button>
+                  {failureMessage &&
+                    process.env.NEXT_PUBLIC_AUTH_ACCESS_CONSOLE_ENABLED ===
+                      "true" && (
+                      <a
+                        className="block text-center text-sm text-slate-700 underline"
+                        href={`/api${COGNITO_START_PATH}?reauthenticate=1`}
+                      >
+                        Sign in again with MFA
+                      </a>
+                    )}
+                </>
+              )}
             </div>
           )}
 
@@ -89,7 +98,7 @@ export default async function LoginPage({
             />
           )}
 
-          {enabled && legacyEnabled && (
+          {enabled && legacyEnabled && !directEnabled && (
             <div className="relative flex items-center py-1">
               <div className="flex-grow border-t border-slate-200" />
               <span className="mx-3 shrink-0 text-xs font-medium uppercase tracking-wider text-slate-400">
@@ -99,7 +108,19 @@ export default async function LoginPage({
             </div>
           )}
 
-          {legacyEnabled && <LoginForm />}
+          {legacyEnabled &&
+            (directEnabled ? (
+              <details className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
+                <summary className="cursor-pointer text-sm font-medium text-slate-700">
+                  Legacy password sign-in
+                </summary>
+                <div className="mt-4">
+                  <LoginForm />
+                </div>
+              </details>
+            ) : (
+              <LoginForm />
+            ))}
         </div>
       </div>
 

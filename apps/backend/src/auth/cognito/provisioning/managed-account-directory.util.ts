@@ -35,19 +35,25 @@ export async function ensureRemoteDirectory(
   return directory.ensureIdentity(identity, fullName);
 }
 
+export interface OperateRemoteResult {
+  ok: true;
+  alreadyConfirmed?: boolean;
+  globalDisableSkipped?: boolean;
+}
+
 export async function operateRemoteDirectory(
   directory: ManagedCognitoDirectory,
   identity: ManagedDirectoryIdentity,
   tenantId: string | null,
   operation: 'invite' | 'disable' | 'enable' | 'reset-password',
   access?: DirectoryAccess,
-) {
+): Promise<OperateRemoteResult> {
   if (access?.delegatesProvisioning()) {
     if (!identity.providerUsername || !identity.subject)
       throw new ConflictException('Cognito identity is not linked.');
     if (!tenantId || !(await access.isEnrolled(tenantId)))
       throw new ConflictException('Tenant is not enrolled in Auth & Access.');
-    await access.operateDirectory({
+    return access.operateDirectory({
       tenantId,
       productUserId: identity.id,
       email: identity.email,
@@ -55,7 +61,6 @@ export async function operateRemoteDirectory(
       providerUsername: identity.providerUsername,
       operation,
     });
-    return;
   }
-  await directory.operate(identity, operation);
+  return directory.operate(identity, operation);
 }

@@ -13,8 +13,14 @@ import {
   supportedLivingAccessCatalog,
   type AccessActor,
   type AccessDecision,
+  type AccessDirectConfirmForgotPassword,
+  type AccessDirectForgotPassword,
+  type AccessDirectLogin,
+  type AccessDirectRespond,
   type AccessDirectoryEnsure,
   type AccessDirectoryOperate,
+  type AccessInvitationAccept,
+  type AccessInvitationCreate,
   type AccessMemberUpdate,
   type AccessOAuthExchange,
   type AccessOAuthRefresh,
@@ -187,6 +193,29 @@ export class AccessClient implements OnModuleInit {
     return this.call((sdk) => sdk.operateDirectory(input));
   }
 
+  createInvitation(
+    user: AuthenticatedUser,
+    input: Omit<AccessInvitationCreate, 'actor'>,
+  ) {
+    return this.call((sdk) =>
+      sdk.createInvitation({ ...input, actor: this.actor(user) }),
+    );
+  }
+
+  listInvitations(user: AuthenticatedUser) {
+    return this.call((sdk) => sdk.listInvitations(this.actor(user)));
+  }
+
+  revokeInvitation(user: AuthenticatedUser, invitationId: string) {
+    return this.call((sdk) =>
+      sdk.revokeInvitation(this.actor(user), invitationId),
+    );
+  }
+
+  acceptInvitation(input: AccessInvitationAccept) {
+    return this.call((sdk) => sdk.acceptInvitation(input));
+  }
+
   startOAuth(input: AccessOAuthStart) {
     return this.call((sdk) => sdk.startOAuth(input));
   }
@@ -201,6 +230,22 @@ export class AccessClient implements OnModuleInit {
 
   revokeOAuth(input: AccessOAuthRevoke) {
     return this.call((sdk) => sdk.revokeOAuth(input));
+  }
+
+  directLogin(input: AccessDirectLogin) {
+    return this.call((sdk) => sdk.directLogin(input));
+  }
+
+  directRespond(input: AccessDirectRespond) {
+    return this.call((sdk) => sdk.directRespond(input));
+  }
+
+  directForgotPassword(input: AccessDirectForgotPassword) {
+    return this.call((sdk) => sdk.directForgotPassword(input));
+  }
+
+  directConfirmForgotPassword(input: AccessDirectConfirmForgotPassword) {
+    return this.call((sdk) => sdk.directConfirmForgotPassword(input));
   }
 
   createRole(user: AuthenticatedUser, role: AccessRoleCreate) {

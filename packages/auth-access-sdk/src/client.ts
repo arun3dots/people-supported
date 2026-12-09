@@ -1,7 +1,13 @@
 import {
   accessConsoleSchema,
   accessDecisionSchema,
+  accessDirectAuthResultSchema,
+  accessDirectOkSchema,
   accessDirectoryIdentitySchema,
+  accessDirectoryOperateResultSchema,
+  accessInvitationAcceptResultSchema,
+  accessInvitationCreateResultSchema,
+  accessInvitationListResultSchema,
   accessOAuthIdentitySchema,
   accessOAuthRevokeResultSchema,
   accessOAuthStartResultSchema,
@@ -12,9 +18,14 @@ import {
   accessTenantEnrollResultSchema,
   accessTenantSummarySchema,
   type AccessActor,
+  type AccessDirectConfirmForgotPassword,
+  type AccessDirectForgotPassword,
+  type AccessDirectLogin,
+  type AccessDirectRespond,
   type AccessDirectoryEnsure,
-  type AccessDirectoryIdentity,
   type AccessDirectoryOperate,
+  type AccessInvitationAccept,
+  type AccessInvitationCreate,
   type AccessMemberUpdate,
   type AccessOAuthExchange,
   type AccessOAuthRefresh,
@@ -25,7 +36,6 @@ import {
   type AccessRoleUpdate,
   type AccessTenantBootstrapAdmin,
   type AccessTenantEnroll,
-  type AccessTenantEnrollResult,
   type CompleteAccessStaff,
   type z,
 } from "@repo/schema";
@@ -34,27 +44,13 @@ import {
   type AuthAccessConfig,
   type AuthAccessEnrollmentMode,
   type LoadAuthAccessConfigOptions,
+  type OnboardTenantWithAdminInput,
+  type OnboardTenantWithAdminResult,
 } from "./config";
 import { requestAuthAccess } from "./http";
+import { runOnboardTenantWithAdmin } from "./onboarding";
 
-export interface OnboardTenantWithAdminInput {
-  tenantId: string;
-  roles: AccessRoleCreate[];
-  productUserId: string;
-  email: string;
-  fullName: string;
-  roleKey: string;
-  subject?: string | null;
-  providerUsername?: string | null;
-  sendInvite?: boolean;
-}
-
-export interface OnboardTenantWithAdminResult {
-  tenant: AccessTenantEnrollResult;
-  identity: AccessDirectoryIdentity;
-  accessUserId: string;
-  invited: boolean;
-}
+export type { OnboardTenantWithAdminInput, OnboardTenantWithAdminResult };
 
 export class AuthAccessSdk {
   private dynamicTenants?: Set<string>;
@@ -145,39 +141,10 @@ export class AuthAccessSdk {
     return result;
   }
 
-  async onboardTenantWithAdmin(
+  onboardTenantWithAdmin(
     input: OnboardTenantWithAdminInput,
   ): Promise<OnboardTenantWithAdminResult> {
-    const tenant = await this.enrollTenant({
-      tenantId: input.tenantId,
-      roles: input.roles,
-      users: [],
-    });
-    const identity = await this.ensureDirectoryIdentity({
-      tenantId: input.tenantId,
-      productUserId: input.productUserId,
-      email: input.email,
-      fullName: input.fullName,
-      subject: input.subject ?? null,
-      providerUsername: input.providerUsername ?? null,
-    });
-    const admin = await this.bootstrapTenantAdmin(input.tenantId, {
-      subject: identity.subject,
-      name: input.fullName,
-      roleKey: input.roleKey,
-    });
-    const invited = input.sendInvite !== false;
-    if (invited) {
-      await this.operateDirectory({
-        tenantId: input.tenantId,
-        productUserId: input.productUserId,
-        email: input.email,
-        subject: identity.subject,
-        providerUsername: identity.username,
-        operation: "invite",
-      });
-    }
-    return { tenant, identity, accessUserId: admin.userId, invited };
+    return runOnboardTenantWithAdmin(this, input);
   }
 
   check(actor: AccessActor) {
@@ -237,8 +204,44 @@ export class AuthAccessSdk {
     return this.post(
       "directory/operate",
       input,
-      accessStaffResultSchema,
+      accessDirectoryOperateResultSchema,
       10_000,
+    );
+  }
+
+  createInvitation(input: AccessInvitationCreate) {
+    return this.post(
+      "invitations",
+      input,
+      accessInvitationCreateResultSchema,
+      10_000,
+    );
+  }
+
+  listInvitations(actor: AccessActor) {
+    return this.post(
+      "invitations/list",
+      { actor },
+      accessInvitationListResultSchema,
+      5_000,
+    );
+  }
+
+  revokeInvitation(actor: AccessActor, invitationId: string) {
+    return this.post(
+      `invitations/${encodeURIComponent(invitationId)}/revoke`,
+      { actor },
+      accessStaffResultSchema,
+      5_000,
+    );
+  }
+
+  acceptInvitation(input: AccessInvitationAccept) {
+    return this.post(
+      "invitations/accept",
+      input,
+      accessInvitationAcceptResultSchema,
+      15_000,
     );
   }
 
@@ -261,6 +264,22 @@ export class AuthAccessSdk {
       accessOAuthRevokeResultSchema,
       10_000,
     );
+  }
+
+  directLogin(input: AccessDirectLogin) {
+    return this.post("direct/login", input, accessDirectAuthResultSchema, 10_000);
+  }
+
+  directRespond(input: AccessDirectRespond) {
+    return this.post("direct/respond", input, accessDirectAuthResultSchema, 10_000);
+  }
+
+  directForgotPassword(input: AccessDirectForgotPassword) {
+    return this.post("direct/forgot-password", input, accessDirectOkSchema, 10_000);
+  }
+
+  directConfirmForgotPassword(input: AccessDirectConfirmForgotPassword) {
+    return this.post("direct/confirm-forgot-password", input, accessDirectOkSchema, 10_000);
   }
 
   private refreshDynamicTenants(): Promise<Set<string>> {
