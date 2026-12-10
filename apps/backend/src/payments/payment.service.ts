@@ -4,6 +4,7 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  Optional,
   UnauthorizedException,
 } from '@nestjs/common';
 import * as crypto from 'crypto';
@@ -17,6 +18,9 @@ import {
 import { VerifyRazorpayPaymentDTO } from '@repo/schema';
 import { MailService } from '../common/mail/mail.service';
 import { AuditService } from '../audit/audit.service';
+import { AccessClient } from '../auth-access/integration/access-client';
+import { CognitoConfig } from '../auth/cognito/cognito-config';
+import { provisionPendingTenantAdminAfterPayment } from '../tenants/tenant-cognito-onboarding.util';
 import {
   PAYMENT_PROVIDER,
   PaymentProvider,
@@ -36,6 +40,8 @@ export class PaymentService {
     @Inject(PAYMENT_PROVIDER) private readonly provider: PaymentProvider,
     private readonly mailService: MailService,
     private readonly auditService: AuditService,
+    @Optional() private readonly access?: AccessClient,
+    @Optional() private readonly cognito?: CognitoConfig,
   ) {}
 
   /** True when the active provider settles payments via webhook (vs manual). */
@@ -329,42 +335,70 @@ export class PaymentService {
     providerPaymentId?: string,
   ): Promise<void> {
     const now = new Date();
-    await prisma.$transaction(async (tx: PrismaTransactionClient) => {
-      const flip = await tx.payment.updateMany({
-        where: { id: paymentId, status: 'created' },
-        data: {
-          status: 'paid',
-          paidAt: now,
-          providerPaymentId,
-        },
-      });
+    const activated = await prisma.$transaction(
+      async (
+        tx: PrismaTransactionClient,
+      ): Promise<{ tenantId: string; isRenewal: boolean } | null> => {
+        const flip = await tx.payment.updateMany({
+          where: { id: paymentId, status: 'created' },
+          data: {
+            status: 'paid',
+            paidAt: now,
+            providerPaymentId,
+          },
+        });
 
-      // Already paid (duplicate webhook) — nothing more to do.
-      if (flip.count === 0) return;
+        // Already paid (duplicate webhook) — nothing more to do.
+        if (flip.count === 0) return null;
 
-      const payment = await tx.payment.findUnique({ where: { id: paymentId } });
-      if (!payment) return;
+        const payment = await tx.payment.findUnique({
+          where: { id: paymentId },
+        });
+        if (!payment) return null;
 
-      await tx.tenant.update({
-        where: { id: payment.tenantId },
-        data: {
-          subscriptionStatus: 'active',
-          subscriptionActivatedAt: now,
-          // Monthly billing — next renewal one month out.
-          nextRenewalAt: addMonths(now, 1),
-          status: 'Active',
-        },
-      });
+        await tx.tenant.update({
+          where: { id: payment.tenantId },
+          data: {
+            subscriptionStatus: 'active',
+            subscriptionActivatedAt: now,
+            // Monthly billing — next renewal one month out.
+            nextRenewalAt: addMonths(now, 1),
+            status: 'Active',
+          },
+        });
 
-      void this.auditService.emit({
-        categoryType: 'SYSTEM',
-        actionType: 'SUBSCRIPTION_ACTIVATED',
-        entityType: 'Payment',
-        entityId: payment.id,
-        tenantId: payment.tenantId,
-        metadata: { amount: payment.amount, currency: payment.currency },
-      });
-    });
+        void this.auditService.emit({
+          categoryType: 'SYSTEM',
+          actionType: 'SUBSCRIPTION_ACTIVATED',
+          entityType: 'Payment',
+          entityId: payment.id,
+          tenantId: payment.tenantId,
+          metadata: { amount: payment.amount, currency: payment.currency },
+        });
+
+        return { tenantId: payment.tenantId, isRenewal: payment.isRenewal };
+      },
+    );
+
+    if (activated && !activated.isRenewal) {
+      try {
+        const result = await provisionPendingTenantAdminAfterPayment(
+          this.access,
+          this.cognito,
+          activated.tenantId,
+        );
+        if (result && (!result.provisioned || !result.invited)) {
+          this.logger.warn(
+            `Post-payment Cognito onboarding incomplete for ${activated.tenantId}: ${result.lastError ?? result.phase}`,
+          );
+        }
+      } catch (error) {
+        this.logger.error(
+          `Post-payment Cognito onboarding failed for ${activated.tenantId}:`,
+          error,
+        );
+      }
+    }
   }
 
   /** Human-readable invoice number derived from the payment (stable). */

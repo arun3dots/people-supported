@@ -10,7 +10,6 @@ import { AuditDbService } from '../src/audit/audit-db.service';
 import { AuditService } from '../src/audit/audit.service';
 import { AuthModule } from '../src/auth/auth.module';
 import { MailService } from '../src/common/mail/mail.service';
-import { PaymentService } from '../src/payments/payment.service';
 import { OrganizationDocumentsService } from '../src/tenants/organization-documents.service';
 import { TenantsModule } from '../src/tenants/tenants.module';
 import {
@@ -45,9 +44,11 @@ describeFixture(
     let access: Awaited<ReturnType<typeof startDelegatedAccessEnv>>;
     let app: INestApplication;
     const verificationMail = jest.fn().mockResolvedValue(undefined);
+    const notificationMail = jest.fn().mockResolvedValue(undefined);
     const superAdminEmail = `superadmin-${randomUUID()}@example.invalid`;
     const superAdminPassword = 'SuperAdminFixture123!';
     let superAdminCookie: string;
+    const previousPaymentProvider = process.env.PAYMENT_PROVIDER;
 
     const api = () => request(app.getHttpServer());
 
@@ -83,6 +84,7 @@ describeFixture(
         AUTH_ACCESS_ENROLLMENT_MODE: 'dynamic',
         AUTH_ACCESS_AUTO_SYNC_PRODUCT: 'true',
         AUTH_ACCESS_TENANT_CACHE_TTL_MS: '60000',
+        PAYMENT_PROVIDER: 'manual',
       });
 
       const superAdminRole = await prisma.role.upsert({
@@ -122,12 +124,7 @@ describeFixture(
         .useValue({
           sendVerificationEmail: verificationMail,
           sendManagedAccountVerification: jest.fn(),
-        })
-        .overrideProvider(PaymentService)
-        .useValue({
-          createPaymentForTenant: jest.fn().mockResolvedValue({}),
-          emailPaymentLink: jest.fn(),
-          markPaid: jest.fn(),
+          sendNotification: notificationMail,
         })
         .overrideProvider(OrganizationDocumentsService)
         .useValue({})
@@ -146,6 +143,11 @@ describeFixture(
     }, 30_000);
 
     afterAll(async () => {
+      if (previousPaymentProvider === undefined) {
+        delete process.env.PAYMENT_PROVIDER;
+      } else {
+        process.env.PAYMENT_PROVIDER = previousPaymentProvider;
+      }
       await app?.close();
       await access?.stop();
       await mockIdp?.close();
@@ -205,7 +207,7 @@ describeFixture(
         invitationDelivery: 'Sent',
       });
 
-      const adminCookie = await cognitoLogin(linkedAdmin.cognitoSub!);
+      const adminCookie = await cognitoLogin(linkedAdmin.cognitoSub);
       const consoleRes = await api()
         .get('/api/access-admin')
         .set('Cookie', adminCookie)
@@ -254,6 +256,99 @@ describeFixture(
         invited: true,
         phase: 'Invited',
       });
+    });
+
+    it('Option B: defers Cognito invite on paid tenant creation and provisions + invites admin automatically on payment', async () => {
+      verificationMail.mockClear();
+      notificationMail.mockClear();
+
+      const pkg = await prisma.subscriptionPackage.create({
+        data: {
+          name: `Plan-${randomUUID().slice(0, 6)}`,
+          priceMonthly: 99,
+          residentLimit: 20,
+          staffLimit: 30,
+          featureFlags: {},
+          currency: 'GBP',
+          isPublic: true,
+          isActive: true,
+          isCustom: false,
+        },
+      });
+
+      const adminEmail = `paid-admin-${randomUUID()}@onboarded-home.invalid`;
+      const created = await api()
+        .post('/api/super-admin/tenants')
+        .set('Cookie', superAdminCookie)
+        .send({
+          name: 'Maple Grove Care',
+          subdomain: `maple-${randomUUID().slice(0, 8)}`,
+          addressLine1: '20 Downing Street',
+          city: 'London',
+          postcode: 'SW1A 2AA',
+          primaryContactName: 'Maple Admin',
+          primaryContactEmail: adminEmail,
+          primaryContactPhone: '+44 20 7946 0959',
+          packageId: pkg.id,
+        })
+        .expect(201);
+
+      const newTenantId = (created.body as { id: string }).id;
+      const paymentUrl = (created.body as { paymentUrl?: string }).paymentUrl;
+      expect(paymentUrl).toContain('/pay/');
+      const paymentToken = paymentUrl!.split('/pay/')[1];
+
+      // Pre-payment verification email was deferred; only payment link email was sent
+      expect(verificationMail).not.toHaveBeenCalled();
+      expect(notificationMail).toHaveBeenCalledTimes(1);
+
+      const pendingAdmin = await prisma.user.findFirstOrThrow({
+        where: { tenantId: newTenantId, email: adminEmail },
+        include: { cognitoProvisioning: true },
+      });
+      expect(pendingAdmin.cognitoProvisioning).toMatchObject({
+        phase: 'VerifyEmail',
+        verificationDelivery: 'NotSent',
+        invitationDelivery: 'NotSent',
+      });
+
+      // Completing payment immediately activates tenant + provisions Cognito + invites admin
+      await api()
+        .post('/api/payments/manual-confirm')
+        .send({ token: paymentToken })
+        .expect(201);
+
+      const updatedTenant = await prisma.tenant.findUniqueOrThrow({
+        where: { id: newTenantId },
+      });
+      expect(updatedTenant).toMatchObject({
+        status: 'Active',
+        subscriptionStatus: 'active',
+      });
+
+      const invitedAdmin = await prisma.user.findUniqueOrThrow({
+        where: { id: pendingAdmin.id },
+        include: { cognitoProvisioning: true },
+      });
+      expect(invitedAdmin.emailVerified).toBe(true);
+      expect(invitedAdmin.verificationToken).toBeNull();
+      expect(invitedAdmin.cognitoSub).toBeTruthy();
+      expect(invitedAdmin.cognitoProvisioning).toMatchObject({
+        phase: 'Invited',
+        invitationDelivery: 'Sent',
+      });
+
+      const adminCookie = await cognitoLogin(invitedAdmin.cognitoSub);
+      await api()
+        .get('/api/access-admin')
+        .set('Cookie', adminCookie)
+        .expect(200);
+
+      // Duplicate payment confirmation is idempotent
+      await api()
+        .post('/api/payments/manual-confirm')
+        .send({ token: paymentToken })
+        .expect(201);
     });
   },
 );
