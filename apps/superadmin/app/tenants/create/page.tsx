@@ -12,8 +12,7 @@ import { Button, Card, CardContent, Text } from "@repo/ui/components/ui";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import {
-  createTenantSchema,
-  type CreateTenantDTO,
+  superAdminCreateTenantSchema,
   type SuperAdminCreateTenantDTO,
 } from "@repo/schema";
 import { useRouter } from "next/navigation";
@@ -33,15 +32,37 @@ import {
 } from "./components/StepSubscription";
 import { OnboardingSuccess } from "./components/OnboardingSuccess";
 
-const STEP_FIELDS: Record<number, (keyof CreateTenantDTO)[]> = {
+const COGNITO_PROVISIONING_ENABLED =
+  process.env.NEXT_PUBLIC_COGNITO_PROVISIONING_ENABLED === "true";
+
+type TenantCreateFormValues = Omit<SuperAdminCreateTenantDTO, "customPackage">;
+
+const tenantCreateFormSchema = superAdminCreateTenantSchema
+  .omit({ customPackage: true })
+  .superRefine((val, ctx) => {
+    if (
+      !COGNITO_PROVISIONING_ENABLED &&
+      (!val.password || val.password.length < 8)
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["password"],
+        message: "Password must be at least 8 characters",
+      });
+    }
+  });
+
+const STEP_FIELDS: Record<number, (keyof TenantCreateFormValues)[]> = {
   1: ["name", "subdomain", "cqcNumber"],
   2: ["addressLine1", "city", "postcode"],
-  3: [
-    "primaryContactName",
-    "primaryContactEmail",
-    "primaryContactPhone",
-    "password",
-  ],
+  3: COGNITO_PROVISIONING_ENABLED
+    ? ["primaryContactName", "primaryContactEmail", "primaryContactPhone"]
+    : [
+        "primaryContactName",
+        "primaryContactEmail",
+        "primaryContactPhone",
+        "password",
+      ],
   4: ["packageId"],
 };
 
@@ -88,8 +109,8 @@ export default function CreateTenantPage() {
     watch,
     setValue,
     formState: { errors },
-  } = useForm<CreateTenantDTO>({
-    resolver: zodResolver(createTenantSchema),
+  } = useForm<TenantCreateFormValues>({
+    resolver: zodResolver(tenantCreateFormSchema),
     defaultValues: {
       name: "",
       subdomain: "",
@@ -114,8 +135,14 @@ export default function CreateTenantPage() {
   const prevStep = () => setStep(step - 1);
 
   const buildPayload = (
-    data: CreateTenantDTO,
+    data: TenantCreateFormValues,
   ): SuperAdminCreateTenantDTO | null => {
+    const { password, ...base } = data;
+    const cleanedBase: SuperAdminCreateTenantDTO =
+      !COGNITO_PROVISIONING_ENABLED && password
+        ? { ...base, password }
+        : base;
+
     if (useCustomPackage) {
       const priceMonthly = Number(customForm.priceMonthly);
       const residentLimit = Number(customForm.residentLimit);
@@ -131,7 +158,7 @@ export default function CreateTenantPage() {
         setError("Please complete the custom package details.");
         return null;
       }
-      const { packageId: _ignored, ...rest } = data;
+      const { packageId: _ignored, ...rest } = cleanedBase;
       return {
         ...rest,
         customPackage: {
@@ -144,14 +171,14 @@ export default function CreateTenantPage() {
         },
       };
     }
-    if (!data.packageId) {
+    if (!cleanedBase.packageId) {
       setError("Please select a subscription package.");
       return null;
     }
-    return data;
+    return cleanedBase;
   };
 
-  const onSubmit = async (data: CreateTenantDTO) => {
+  const onSubmit = async (data: TenantCreateFormValues) => {
     setError("");
     const payload = buildPayload(data);
     if (!payload) return;
@@ -226,7 +253,11 @@ export default function CreateTenantPage() {
               <StepLocation register={register} errors={errors} />
             )}
             {step === 3 && (
-              <StepContact register={register} errors={errors} />
+              <StepContact
+                register={register}
+                errors={errors}
+                hidePassword={COGNITO_PROVISIONING_ENABLED}
+              />
             )}
             {step === 4 && (
               <StepSubscription

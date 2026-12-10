@@ -4,6 +4,7 @@ import type { AccessClient } from '../auth-access/integration/access-client';
 import type { CognitoConfig } from '../auth/cognito/cognito-config';
 import {
   DEFAULT_SUPPORTED_LIVING_TENANT_ROLES,
+  provisionPendingTenantAdminAfterPayment,
   provisionTenantCognitoAdmin,
   shouldUseCognitoTenantOnboarding,
 } from './tenant-cognito-onboarding.util';
@@ -192,5 +193,96 @@ describe('tenant Cognito onboarding helper', () => {
       phase: 'Invite',
       lastError: 'INVITATION_DELIVERY_FAILED',
     });
+  });
+
+  it('provisions pending Cognito admin after payment even when tenant is already Active', async () => {
+    jest.spyOn(prisma.user, 'findFirst').mockResolvedValue({
+      id: userId,
+      email: 'admin@tenant.example',
+      emailVerified: false,
+      verificationToken: 'verify-tok-1',
+      tenant: { status: 'Active' },
+      cognitoProvisioning: {
+        phase: 'VerifyEmail',
+        verifiedAt: null,
+        invitationDelivery: 'NotSent',
+      },
+    } as never);
+    jest.spyOn(prisma.user, 'findUnique').mockResolvedValue({
+      id: userId,
+      tenantId,
+      email: 'admin@tenant.example',
+      fullName: 'Tenant Admin',
+      authMode: 'Cognito',
+      deletedAt: null,
+      cognitoSub: null,
+      cognitoProvisioning: {
+        poolId,
+        providerUsername: null,
+        verifiedAt: new Date(),
+        phase: 'ProvisionIdentity',
+      },
+    } as never);
+    const updateUser = jest
+      .spyOn(prisma.user, 'update')
+      .mockResolvedValue({} as never);
+    jest
+      .spyOn(prisma.cognitoProvisioning, 'update')
+      .mockResolvedValue({} as never);
+    jest.spyOn(prisma, '$transaction').mockResolvedValue([] as never);
+
+    const result = await provisionPendingTenantAdminAfterPayment(
+      mockAccess(),
+      mockCognito(),
+      tenantId,
+    );
+
+    expect(updateUser).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          emailVerified: true,
+          verificationToken: null,
+        }) as unknown,
+      }),
+    );
+    expect(result).toMatchObject({
+      tenantId,
+      userId,
+      provisioned: true,
+      invited: true,
+      phase: 'Invited',
+    });
+  });
+
+  it('returns null after payment when admin is already Invited/Activated or Cognito onboarding is disabled', async () => {
+    const findFirst = jest.spyOn(prisma.user, 'findFirst').mockResolvedValue({
+      id: userId,
+      email: 'admin@tenant.example',
+      emailVerified: true,
+      verificationToken: null,
+      tenant: { status: 'Active' },
+      cognitoProvisioning: {
+        phase: 'Invited',
+        verifiedAt: new Date(),
+        invitationDelivery: 'Sent',
+      },
+    } as never);
+
+    expect(
+      await provisionPendingTenantAdminAfterPayment(
+        mockAccess(),
+        mockCognito(),
+        tenantId,
+      ),
+    ).toBeNull();
+
+    expect(
+      await provisionPendingTenantAdminAfterPayment(
+        mockAccess(),
+        mockCognito(false),
+        tenantId,
+      ),
+    ).toBeNull();
+    expect(findFirst).toHaveBeenCalledTimes(1);
   });
 });

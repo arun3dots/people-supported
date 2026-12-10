@@ -68,7 +68,12 @@ export function shouldUseCognitoTenantOnboarding(
 
 export async function createTenantAdminProvisioningRecord(
   tx: PrismaTransactionClient,
-  input: { userId: string; email: string; poolId: string },
+  input: {
+    userId: string;
+    email: string;
+    poolId: string;
+    verificationDelivery?: 'NotSent' | 'Sent';
+  },
 ) {
   await tx.cognitoProvisioning.create({
     data: {
@@ -78,7 +83,7 @@ export async function createTenantAdminProvisioningRecord(
       poolId: input.poolId,
       accessRequested: true,
       phase: 'VerifyEmail',
-      verificationDelivery: 'Sent',
+      verificationDelivery: input.verificationDelivery ?? 'Sent',
       invitationDelivery: 'NotSent',
     },
   });
@@ -190,6 +195,7 @@ export async function provisionTenantCognitoAdmin(
       data: {
         cognitoSub: identity.subject,
         emailVerified: true,
+        verificationToken: null,
         isActive: true,
       },
     }),
@@ -250,16 +256,8 @@ export async function provisionTenantCognitoAdmin(
   }
 }
 
-export async function provisionTenantCognitoByTenantId(
-  access: AccessClient | undefined,
-  cognito: CognitoConfig | undefined,
-  tenantId: string,
-) {
-  const target = shouldUseCognitoTenantOnboarding(access, cognito);
-  if (!target || !access) {
-    throw new BadRequestException('Cognito tenant onboarding is not enabled.');
-  }
-  const admin = await prisma.user.findFirst({
+function findCognitoTenantAdmin(tenantId: string) {
+  return prisma.user.findFirst({
     where: {
       tenantId,
       authMode: 'Cognito',
@@ -270,26 +268,57 @@ export async function provisionTenantCognitoByTenantId(
     select: {
       id: true,
       email: true,
+      emailVerified: true,
+      verificationToken: true,
       tenant: { select: { status: true } },
+      cognitoProvisioning: {
+        select: { phase: true, verifiedAt: true, invitationDelivery: true },
+      },
     },
   });
+}
+
+export async function provisionTenantCognitoByTenantId(
+  access: AccessClient | undefined,
+  cognito: CognitoConfig | undefined,
+  tenantId: string,
+) {
+  const target = shouldUseCognitoTenantOnboarding(access, cognito);
+  if (!target || !access) {
+    throw new BadRequestException('Cognito tenant onboarding is not enabled.');
+  }
+  const admin = await findCognitoTenantAdmin(tenantId);
   if (!admin) {
     throw new NotFoundException('Cognito tenant administrator is unavailable.');
   }
-  if (admin.tenant?.status === 'Pending') {
+  const needsVerificationUpdate =
+    admin.tenant?.status === 'Pending' ||
+    !admin.emailVerified ||
+    admin.verificationToken !== null ||
+    admin.cognitoProvisioning?.phase === 'VerifyEmail';
+  if (needsVerificationUpdate) {
     const now = new Date();
     await prisma.$transaction([
-      prisma.tenant.update({
-        where: { id: tenantId },
-        data: { status: 'Active' },
-      }),
+      ...(admin.tenant?.status === 'Pending'
+        ? [
+            prisma.tenant.update({
+              where: { id: tenantId },
+              data: { status: 'Active' },
+            }),
+          ]
+        : []),
       prisma.user.update({
         where: { id: admin.id },
         data: { emailVerified: true, verificationToken: null },
       }),
       prisma.cognitoProvisioning.update({
         where: { userId: admin.id },
-        data: { verifiedAt: now, phase: 'ProvisionIdentity' },
+        data: {
+          verifiedAt: admin.cognitoProvisioning?.verifiedAt ?? now,
+          ...(admin.cognitoProvisioning?.phase === 'VerifyEmail'
+            ? { phase: 'ProvisionIdentity' }
+            : {}),
+        },
       }),
     ]);
   }
@@ -298,4 +327,20 @@ export async function provisionTenantCognitoByTenantId(
     userId: admin.id,
   });
   return { tenantId, userId: admin.id, email: admin.email, ...result };
+}
+
+export async function provisionPendingTenantAdminAfterPayment(
+  access: AccessClient | undefined,
+  cognito: CognitoConfig | undefined,
+  tenantId: string,
+) {
+  if (!shouldUseCognitoTenantOnboarding(access, cognito)) {
+    return null;
+  }
+  const admin = await findCognitoTenantAdmin(tenantId);
+  const phase = admin?.cognitoProvisioning?.phase;
+  if (!admin || !phase || phase === 'Invited' || phase === 'Activated') {
+    return null;
+  }
+  return provisionTenantCognitoByTenantId(access, cognito, tenantId);
 }

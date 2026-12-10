@@ -213,6 +213,7 @@ export class TenantsService {
         this.access,
         this.cognito,
       );
+      const deferOnboardingUntilPayment = Boolean(cognitoTarget && packageId);
       const email = dto.primaryContactEmail.trim().toLowerCase();
 
       // Check email conflicts: Legacy requires global uniqueness; Cognito allows an
@@ -329,6 +330,9 @@ export class TenantsService {
             userId: adminUser.id,
             email,
             poolId: cognitoTarget.poolId,
+            verificationDelivery: deferOnboardingUntilPayment
+              ? 'NotSent'
+              : 'Sent',
           });
         }
 
@@ -365,19 +369,21 @@ export class TenantsService {
           newValue: toJsonValue(tenant) as Record<string, unknown>,
         });
 
-        // 5. Send verification email (don't block the transaction if mail fails)
-        try {
-          await this.mailService.sendVerificationEmail(
-            dto.primaryContactEmail,
-            verificationToken,
-            dto.name,
-            dto.subdomain,
-          );
-        } catch (error) {
-          this.logger.error(
-            'Failed to send verification email, but tenant was created:',
-            error,
-          );
+        // 5. Send verification email unless Cognito onboarding waits for payment completion
+        if (!deferOnboardingUntilPayment) {
+          try {
+            await this.mailService.sendVerificationEmail(
+              dto.primaryContactEmail,
+              verificationToken,
+              dto.name,
+              dto.subdomain,
+            );
+          } catch (error) {
+            this.logger.error(
+              'Failed to send verification email, but tenant was created:',
+              error,
+            );
+          }
         }
 
         return tenant;

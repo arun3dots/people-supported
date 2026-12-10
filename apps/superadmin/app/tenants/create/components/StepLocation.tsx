@@ -2,11 +2,13 @@
 
 import { Input, Label, Text } from "@repo/ui/components/ui";
 import type { UseFormRegister, FieldErrors } from "react-hook-form";
-import type { CreateTenantDTO } from "@repo/schema";
+import type { SuperAdminCreateTenantDTO } from "@repo/schema";
+
+type TenantCreateFormValues = Omit<SuperAdminCreateTenantDTO, "customPackage">;
 
 interface StepProps {
-  register: UseFormRegister<CreateTenantDTO>;
-  errors: FieldErrors<CreateTenantDTO>;
+  register: UseFormRegister<TenantCreateFormValues>;
+  errors: FieldErrors<TenantCreateFormValues>;
 }
 
 export function StepLocation({ register, errors }: StepProps) {
