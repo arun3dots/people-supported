@@ -28,7 +28,7 @@ import {
   verifyCognitoMfaAssurance,
 } from "./access-mfa.util";
 import { AccessDirectAuthService } from "./access-direct-auth.service";
-import { DIRECT_REFRESH_PREFIX } from "./access-direct-auth.util";
+import { decodeDirectRefreshToken } from "./access-direct-tokens.util";
 import {
   loadAccessOAuthConfig,
   type OAuthClientTarget,
@@ -153,11 +153,13 @@ export class AccessOAuthService {
       input.refreshToken,
       settings.encryptionKey,
     );
-    if (currentRefresh.startsWith(DIRECT_REFRESH_PREFIX)) {
+    const direct = decodeDirectRefreshToken(currentRefresh, input.subject);
+    if (direct) {
       return this.direct.refreshDirect(
         target,
-        currentRefresh.slice(DIRECT_REFRESH_PREFIX.length),
+        direct.refreshToken,
         input.subject,
+        direct.username,
       );
     }
     const next = await this.exchangeTokens(
@@ -190,12 +192,10 @@ export class AccessOAuthService {
           input.refreshToken,
           settings.encryptionKey,
         );
-        if (unsealed.startsWith(DIRECT_REFRESH_PREFIX)) {
+        const direct = decodeDirectRefreshToken(unsealed, "");
+        if (direct) {
           isDirect = true;
-          await this.direct.revokeDirect(
-            target,
-            unsealed.slice(DIRECT_REFRESH_PREFIX.length),
-          );
+          await this.direct.revokeDirect(target, direct.refreshToken);
         } else {
           await this.providerRequest(
             "/oauth2/revoke",

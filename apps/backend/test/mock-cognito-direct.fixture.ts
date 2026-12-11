@@ -15,6 +15,7 @@ export interface DirectAuthMockOptions {
   validTotpCode?: string;
   signDirectTokens: (input: {
     sub: string;
+    username?: string;
     email: string;
     clientId: string;
     includeMfaClaims: boolean;
@@ -47,8 +48,9 @@ export function createDirectAuthMockHandler(
   const resetCodes = new Map<string, string>();
   const directRefreshTokens = new Map<
     string,
-    { email: string; sub: string; clientId: string }
+    { email: string; username: string; sub: string; clientId: string }
   >();
+  let rotateRefreshTokens = true;
   const sessions = new Map<
     string,
     {
@@ -67,18 +69,24 @@ export function createDirectAuthMockHandler(
     user: StoredMockCognitoUser,
     clientId: string,
     includeMfaClaims: boolean,
+    emitRefreshToken = true,
   ) {
-    const RefreshToken = randomUUID();
-    directRefreshTokens.set(RefreshToken, {
-      email: user.email,
-      sub: user.sub,
-      clientId,
-    });
     const signed = options.signDirectTokens({
       sub: user.sub,
+      username: user.username,
       email: user.email,
       clientId,
       includeMfaClaims,
+    });
+    if (!emitRefreshToken) {
+      return { AuthenticationResult: signed };
+    }
+    const RefreshToken = randomUUID();
+    directRefreshTokens.set(RefreshToken, {
+      email: user.email,
+      username: user.username,
+      sub: user.sub,
+      clientId,
     });
     return { AuthenticationResult: { ...signed, RefreshToken } };
   }
@@ -129,6 +137,9 @@ export function createDirectAuthMockHandler(
     setBypassMfa(email: string) {
       bypassMfaEmails.add(email.trim().toLowerCase());
     },
+    setRotateRefreshTokens(rotate: boolean) {
+      rotateRefreshTokens = rotate;
+    },
     revokedCount: () => directRevokedCount,
     handle(
       op: string,
@@ -171,15 +182,21 @@ export function createDirectAuthMockHandler(
             !rec ||
             clientId !== options.clientId ||
             params.SECRET_HASH !==
-              secretHash(rec.sub, clientId, options.clientSecret)
+              secretHash(rec.username, clientId, options.clientSecret)
           ) {
             return reject(res, 'NotAuthorizedException', 'Invalid refresh.');
           }
-          directRefreshTokens.delete(params.REFRESH_TOKEN ?? '');
+          if (rotateRefreshTokens) {
+            directRefreshTokens.delete(params.REFRESH_TOKEN ?? '');
+          }
           const user = byEmail.get(rec.email);
           if (!user)
             return reject(res, 'NotAuthorizedException', 'Invalid user.');
-          sendJson(res, 200, mintTokens(user, clientId, false));
+          sendJson(
+            res,
+            200,
+            mintTokens(user, clientId, false, rotateRefreshTokens),
+          );
           return true;
         }
         const email = asStr(params.USERNAME).trim().toLowerCase();

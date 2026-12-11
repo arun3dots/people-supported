@@ -214,20 +214,66 @@ describeFixture(
         .set('Origin', webOrigin)
         .expect(201);
 
-      // Refresh rotates Cognito refresh token even when Cognito omits amr on refresh
-      const refreshed = await api()
+      // Initial rotating refresh succeeds even when Cognito omits amr on refresh
+      const initialRefreshed = await api()
         .post('/api/auth/refresh')
         .set('Cookie', refreshCookie)
         .set('Origin', webOrigin)
         .send({})
         .expect(201);
-      const nextRefreshCookie = findCookie(refreshed, 'refresh_token');
-      expect(nextRefreshCookie).not.toBe(refreshCookie);
+      expect(findCookie(initialRefreshed, 'refresh_token')).not.toBe(
+        refreshCookie,
+      );
 
-      // Logout stays on local /login (never amazoncognito.com)
+      // Refresh works with non-UUID Cognito usernames (SECRET_HASH uses cognito:username)
+      mockIdp.setUsernameOverride(userEmail, 'console-admin-username');
+      const relogin = await api()
+        .post('/api/auth/cognito/direct/login')
+        .set('Origin', webOrigin)
+        .send({ email: userEmail, password: newPassword })
+        .expect(200);
+      const reloginMfa = cognitoDirectClientResultSchema.parse(relogin.body);
+      if (reloginMfa.status !== 'CHALLENGE')
+        throw new Error('Expected SOFTWARE_TOKEN_MFA');
+      const reloginDone = await api()
+        .post('/api/auth/cognito/direct/respond')
+        .set('Origin', webOrigin)
+        .send({ challengeToken: reloginMfa.challengeToken, code: '123456' })
+        .expect(200);
+      const reloginRefreshCookie = findCookie(reloginDone, 'refresh_token');
+
+      // Refresh rotates Cognito refresh token even when Cognito omits amr on refresh
+      const refreshed = await api()
+        .post('/api/auth/refresh')
+        .set('Cookie', reloginRefreshCookie)
+        .set('Origin', webOrigin)
+        .send({})
+        .expect(201);
+      const nextRefreshCookie = findCookie(refreshed, 'refresh_token');
+      expect(nextRefreshCookie).not.toBe(reloginRefreshCookie);
+
+      // Refresh also succeeds when AWS Cognito omits a rotated RefreshToken (default App Client setting)
+      mockIdp.setRotateRefreshTokens(false);
+      const nonRotating = await api()
+        .post('/api/auth/refresh')
+        .set('Cookie', nextRefreshCookie)
+        .set('Origin', webOrigin)
+        .send({})
+        .expect(201);
+      mockIdp.setRotateRefreshTokens(true);
+      const nonRotatingAccess = findCookie(nonRotating, 'access_token');
+      const nonRotatingRefresh = findCookie(nonRotating, 'refresh_token');
+      expect(nonRotatingRefresh).not.toBe(nextRefreshCookie);
+      await api()
+        .post('/api/auth/me')
+        .set('Cookie', nonRotatingAccess)
+        .set('Origin', webOrigin)
+        .expect(201);
+
+      // Logout stays on local /login (never amazoncognito.com) and still revokes the Cognito token
       const logoutRes = await api()
         .post('/api/auth/logout')
-        .set('Cookie', nextRefreshCookie)
+        .set('Cookie', nonRotatingRefresh)
         .set('Origin', webOrigin)
         .expect(201);
       expect(logoutRes.body).toEqual({

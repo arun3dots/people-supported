@@ -44,8 +44,10 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
-/** Interval for silent token refresh (12 minutes — before 15m access token expires) */
-const REFRESH_INTERVAL_MS = 12 * 60 * 1000;
+/** Match 5h backend ACCESS_TOKEN_TTL with a 5m proactive refresh buffer */
+const ACCESS_TOKEN_LIFETIME_MS = 5 * 60 * 60 * 1000;
+const REFRESH_MARGIN_MS = 5 * 60 * 1000;
+const REFRESH_INTERVAL_MS = ACCESS_TOKEN_LIFETIME_MS - REFRESH_MARGIN_MS;
 
 function isSuperAdminUser(user: User): boolean {
   return (
