@@ -18,19 +18,17 @@ import {
   type AccessDirectAuthResult,
   type AccessDirectChallengeName,
   type AccessOAuthApp,
-  type AccessOAuthIdentity,
 } from "@repo/schema";
 import { createHmac } from "node:crypto";
 import { sealValue, unsealValue } from "./access-crypto.util";
 import { AccessJwksVerifier } from "./access-jwks.util";
-import { verifyCognitoMfaAssurance } from "./access-mfa.util";
+import { verifyDirectTokens } from "./access-direct-tokens.util";
 import type {
   AccessOAuthSettings,
   OAuthClientTarget,
 } from "./access-oauth-config";
 
 const DIRECT_CHALLENGE_TTL_MS = 10 * 60 * 1000;
-export const DIRECT_REFRESH_PREFIX = "direct:";
 
 const directChallengePayloadSchema = z
   .object({
@@ -46,27 +44,6 @@ const directChallengePayloadSchema = z
 export type DirectChallengePayload = z.infer<
   typeof directChallengePayloadSchema
 >;
-
-const baseClaims = z.object({
-  sub: z.string().uuid(),
-  exp: z.number().int(),
-  iat: z.number().int(),
-});
-
-const directIdClaimsSchema = baseClaims.extend({
-  aud: z.string(),
-  token_use: z.literal("id"),
-  auth_time: z.number().int().positive(),
-  amr: z.array(z.string()).optional(),
-  acr: z.string().optional(),
-});
-
-const directAccessClaimsSchema = baseClaims.extend({
-  client_id: z.string(),
-  token_use: z.literal("access"),
-  amr: z.array(z.string()).optional(),
-  acr: z.string().optional(),
-});
 
 export function computeSecretHash(
   username: string,
@@ -126,51 +103,6 @@ export function unsealDirectChallenge(
     if (error instanceof UnauthorizedException) throw error;
     throw new UnauthorizedException("Invalid sign-in challenge.");
   }
-}
-
-export async function verifyDirectTokens(
-  jwks: AccessJwksVerifier,
-  settings: AccessOAuthSettings,
-  target: OAuthClientTarget,
-  tokens: { IdToken?: string; AccessToken?: string; RefreshToken?: string },
-  options: { mfaCompletedInFlow: boolean; isRefresh?: boolean },
-): Promise<AccessOAuthIdentity> {
-  if (!tokens.IdToken || !tokens.AccessToken || !tokens.RefreshToken) {
-    throw new UnauthorizedException("Incomplete Cognito token response.");
-  }
-  const [id, access] = await Promise.all([
-    jwks
-      .verifyRs256(tokens.IdToken, settings.issuer)
-      .then((v) => directIdClaimsSchema.parse(v)),
-    jwks
-      .verifyRs256(tokens.AccessToken, settings.issuer)
-      .then((v) => directAccessClaimsSchema.parse(v)),
-  ]);
-  const now = Math.floor(Date.now() / 1000);
-  if (
-    id.aud !== target.clientId ||
-    access.client_id !== target.clientId ||
-    id.sub !== access.sub ||
-    id.auth_time > id.iat ||
-    id.iat > now + 30 ||
-    access.iat > now + 30
-  ) {
-    throw new UnauthorizedException("Invalid Cognito response.");
-  }
-  // Reject 1FA tokens returned without an MFA challenge unless explicit MFA proof is present.
-  const assurance = verifyCognitoMfaAssurance(id, access, {
-    requireExplicitEvidence: !options.isRefresh && !options.mfaCompletedInFlow,
-    requiredAcrValues: settings.requiredAcrValues,
-  });
-  return {
-    subject: id.sub,
-    authenticatedAt: new Date(id.auth_time * 1000).toISOString(),
-    refreshToken: sealValue(
-      `${DIRECT_REFRESH_PREFIX}${tokens.RefreshToken}`,
-      settings.encryptionKey,
-    ),
-    mfaVerified: assurance.mfaVerified,
-  };
 }
 
 export function mapDirectCognitoError(error: unknown): never {

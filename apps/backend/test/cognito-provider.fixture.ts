@@ -241,6 +241,7 @@ export async function startProvider() {
     revoked: () => revoked,
     signDirectTokens(input: {
       sub: string;
+      username?: string;
       email: string;
       clientId: string;
       includeMfaClaims: boolean;
@@ -264,6 +265,7 @@ export async function startProvider() {
             auth_time: authTime,
             email: input.email,
             email_verified: true,
+            'cognito:username': input.username ?? input.sub,
             aud: input.clientId,
             ...mfaClaims,
           },

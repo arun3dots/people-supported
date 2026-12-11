@@ -35,8 +35,8 @@ import {
   handleDirectAuthResponse,
   mapDirectCognitoError,
   unsealDirectChallenge,
-  verifyDirectTokens,
 } from "./access-direct-auth.util";
+import { verifyDirectTokens } from "./access-direct-tokens.util";
 
 const TIMEOUT_MS = 5000;
 
@@ -270,6 +270,7 @@ export class AccessDirectAuthService {
     target: OAuthClientTarget,
     rawRefresh: string,
     expectedSubject: string,
+    cognitoUsername = expectedSubject,
   ): Promise<AccessOAuthIdentity> {
     const settings = this.settings;
     const client = this.client;
@@ -282,7 +283,7 @@ export class AccessDirectAuthService {
           AuthParameters: {
             REFRESH_TOKEN: rawRefresh,
             SECRET_HASH: computeSecretHash(
-              expectedSubject,
+              cognitoUsername,
               target.clientId,
               target.clientSecret,
             ),
@@ -291,7 +292,11 @@ export class AccessDirectAuthService {
         { abortSignal: AbortSignal.timeout(TIMEOUT_MS) },
       );
       const result = response.AuthenticationResult;
-      if (!result?.RefreshToken || result.RefreshToken === rawRefresh) {
+      if (
+        !result?.IdToken ||
+        !result?.AccessToken ||
+        (result.RefreshToken && result.RefreshToken === rawRefresh)
+      ) {
         throw new UnauthorizedException("Cognito refresh rotation failed.");
       }
       const identity = await verifyDirectTokens(
@@ -299,7 +304,11 @@ export class AccessDirectAuthService {
         settings,
         target,
         result,
-        { mfaCompletedInFlow: true, isRefresh: true },
+        {
+          mfaCompletedInFlow: true,
+          isRefresh: true,
+          fallbackRefreshToken: rawRefresh,
+        },
       );
       if (identity.subject !== expectedSubject) {
         throw new UnauthorizedException("Cognito refresh rotation failed.");

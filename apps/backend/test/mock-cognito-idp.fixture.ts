@@ -43,6 +43,7 @@ export async function startMockCognitoIdp(
   const byUsername = new Map<string, StoredUser>();
   const byEmail = new Map<string, StoredUser>();
   const subjectOverrides = new Map<string, string>();
+  const usernameOverrides = new Map<string, string>();
   const messages: string[] = [];
   const operations: string[] = [];
   const direct = directOptions
@@ -132,18 +133,19 @@ export async function startMockCognitoIdp(
             return;
           }
           const sub = subjectOverrides.get(key) ?? randomUUID();
+          const storedUsername = usernameOverrides.get(key) ?? sub;
           const attrs = [
             ...(payload.UserAttributes ?? []),
             { Name: 'sub', Value: sub },
           ];
           const user: StoredUser = {
-            username: sub,
+            username: storedUsername,
             sub,
             email: key,
             attributes: attrs,
             status: 'FORCE_CHANGE_PASSWORD',
           };
-          byUsername.set(sub, user);
+          byUsername.set(storedUsername, user);
           byEmail.set(key, user);
           messages.push('SUPPRESS');
           sendJson(res, 200, {
@@ -229,6 +231,19 @@ export async function startMockCognitoIdp(
     },
     setBypassMfa(email: string) {
       direct?.setBypassMfa(email);
+    },
+    setRotateRefreshTokens(rotate: boolean) {
+      direct?.setRotateRefreshTokens(rotate);
+    },
+    setUsernameOverride(email: string, customUsername: string) {
+      const normalized = email.trim().toLowerCase();
+      usernameOverrides.set(normalized, customUsername);
+      const existing = byEmail.get(normalized);
+      if (existing) {
+        byUsername.delete(existing.username);
+        existing.username = customUsername;
+        byUsername.set(customUsername, existing);
+      }
     },
     directRevokedCount() {
       return direct?.revokedCount() ?? 0;
