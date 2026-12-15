@@ -2,14 +2,11 @@ import {
   ForbiddenException,
   Injectable,
   Logger,
+  Optional,
   UnauthorizedException,
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
-import {
-  prisma,
-  type CognitoSession,
-  type PrismaTransactionClient,
-} from '@repo/db';
+import { prisma, type CognitoSession } from '@repo/db';
 import {
   globalIdentityRevocationSchema,
   type GlobalIdentityRevocation,
@@ -23,7 +20,6 @@ import {
 } from './cognito-config';
 import {
   COGNITO_SESSION_TTL_MS,
-  REFRESH_RETRY_WINDOW_MS,
   equalHash,
   isCognitoRefresh,
   issueRefresh,
@@ -39,12 +35,18 @@ import {
 } from './cognito-credentials.util';
 import {
   assertNotGloballyRevoked,
-  findLinkedUser,
+  findLinkedUsers,
   recordGlobalRevocation,
-  resolveIdentity,
 } from './cognito-identity';
+import {
+  listCognitoOrganizations,
+  resolveLoginCandidate,
+  switchCognitoOrganization,
+} from './cognito-organizations.util';
 import { CognitoMfaAssuranceException } from './cognito-mfa.util';
 import { CognitoProvider, digest } from './cognito-provider.service';
+import { rotateCognitoSession } from './cognito-refresh.util';
+import { AccessClient } from '../../auth-access/integration/access-client';
 
 export { isCognitoRefresh };
 
@@ -56,6 +58,7 @@ export class CognitoSessions {
     private readonly config: CognitoConfig,
     private readonly provider: CognitoProvider,
     private readonly jwt: JwtService,
+    @Optional() private readonly access?: AccessClient,
   ) {}
 
   async create(
@@ -64,6 +67,8 @@ export class CognitoSessions {
       authenticatedAt: Date;
       refreshToken: string;
       mfaVerified: boolean;
+      email?: string;
+      emailVerified?: boolean;
     },
     options?: { app?: CognitoAppKey; requireSuperAdmin?: boolean },
   ) {
@@ -73,24 +78,13 @@ export class CognitoSessions {
     const settings = this.config.require();
     const app: CognitoAppKey =
       options?.app ?? (options?.requireSuperAdmin ? 'superadmin' : 'web');
-    const linked = await findLinkedUser(identity.subject);
-    const user = resolveIdentity(
-      linked,
+    const candidates = await findLinkedUsers(identity.subject);
+    const { linked, user } = await resolveLoginCandidate(
+      candidates,
       settings,
-      undefined,
-      identity.mfaVerified,
-    );
-    if (
-      (options?.requireSuperAdmin || app === 'superadmin') &&
-      (user.roleName !== 'SuperAdmin' || user.tenantId !== undefined)
-    ) {
-      throw new ForbiddenException('SuperAdmin access required.');
-    }
-    await assertNotGloballyRevoked(
-      prisma,
-      settings.issuer,
-      identity.subject,
-      identity.authenticatedAt,
+      identity,
+      { app, requireSuperAdmin: options?.requireSuperAdmin },
+      this.access,
     );
     const id = randomUUID();
     const browserRefresh = issueRefresh(id);
@@ -126,79 +120,24 @@ export class CognitoSessions {
       throw new UnauthorizedException('Cognito session is unavailable.');
     }
     const creds = parseVerifiedCredentials(session, expectedApp);
-    return readCognitoSessionIdentity(
+    const user = await readCognitoSessionIdentity(
       prisma,
       session,
       this.config.require(),
       creds.mfaVerified,
     );
+    await this.access?.check(user, session);
+    return user;
   }
 
   async refresh(browserRefresh: string, target?: CognitoAppTarget) {
     const settings = this.config.require();
-    const appTarget = target ?? settings.apps.web;
-    const hash = digest(browserRefresh);
-    const result = await prisma.$transaction(
-      async (tx) => {
-        const session = await lockCognitoSession(
-          tx,
-          sessionId(browserRefresh),
-          settings.issuer,
-        );
-        const creds = parseVerifiedCredentials(session, appTarget.app);
-        const user = await readCognitoSessionIdentity(
-          tx,
-          session,
-          settings,
-          creds.mfaVerified,
-        );
-        const now = new Date();
-        if (!equalHash(hash, session.refreshHash)) {
-          if (!equalHash(hash, session.previousRefreshHash))
-            throw new UnauthorizedException('Invalid session credential.');
-          if (session.previousValidUntil && session.previousValidUntil > now) {
-            return {
-              session,
-              user,
-              browserRefresh: creds.browserRefresh,
-              app: creds.app,
-            };
-          }
-          await revokeCognitoSessionLocked(tx, session.id);
-          return null;
-        }
-
-        const next = await this.provider
-          .refresh(creds.providerRefresh, session.subject, appTarget)
-          .catch(async (error: unknown) => {
-            if (!(error instanceof UnauthorizedException)) throw error;
-            await revokeCognitoSessionLocked(tx, session.id);
-            return null;
-          });
-        if (!next || next.mfaVerified !== true) return null;
-        const rotated = issueRefresh(session.id);
-        const updated = await tx.cognitoSession.update({
-          where: { id: session.id },
-          data: {
-            refreshHash: digest(rotated),
-            previousRefreshHash: session.refreshHash,
-            previousValidUntil: new Date(Date.now() + REFRESH_RETRY_WINDOW_MS),
-            sealedCredentials: sealCredentials({
-              browserRefresh: rotated,
-              providerRefresh: next.refreshToken,
-              app: creds.app,
-              mfaVerified: next.mfaVerified,
-            }),
-          },
-        });
-        return {
-          session: updated,
-          user,
-          browserRefresh: rotated,
-          app: creds.app,
-        };
-      },
-      { timeout: 20_000 },
+    const result = await rotateCognitoSession(
+      browserRefresh,
+      settings,
+      target ?? settings.apps.web,
+      this.provider,
+      this.access,
     );
     if (!result)
       throw new UnauthorizedException('Session credential has been revoked.');
@@ -207,6 +146,37 @@ export class CognitoSessions {
       result.user,
       result.browserRefresh,
       result.app,
+    );
+  }
+
+  async listOrganizations(
+    id: string,
+    userId: string,
+    expectedApp?: CognitoAppKey,
+  ) {
+    return listCognitoOrganizations(
+      id,
+      userId,
+      this.config.require(),
+      expectedApp,
+      this.access,
+    );
+  }
+
+  async switchOrganization(
+    id: string,
+    userId: string,
+    targetTenantId: string,
+    expectedApp?: CognitoAppKey,
+  ) {
+    return switchCognitoOrganization(
+      id,
+      userId,
+      targetTenantId,
+      this.config.require(),
+      this.jwt,
+      expectedApp,
+      this.access,
     );
   }
 
@@ -227,6 +197,7 @@ export class CognitoSessions {
         this.config.require(),
         creds.mfaVerified,
       );
+      await this.access?.check(user, session);
       if (!user.branchIds?.includes(branchId))
         throw new UnauthorizedException('Branch access denied.');
       const updated = await tx.cognitoSession.update({
@@ -294,17 +265,35 @@ export class CognitoSessions {
         tenantId: session.tenantId,
       };
     });
-    if (logout.providerRefresh) {
-      try {
-        await this.provider.revoke(logout.providerRefresh, appTarget);
-      } catch {
-        this.logger.warn(
-          'Local Cognito session revoked. Provider revocation failed.',
-        );
-      }
-    }
+    const signOutUrl = this.access?.delegatesOAuth()
+      ? await this.access
+          .revokeOAuth({
+            app: appTarget.app,
+            ...(logout.providerRefresh
+              ? { refreshToken: logout.providerRefresh }
+              : {}),
+          })
+          .then((result) => result.signOutUrl)
+          .catch(() => {
+            this.logger.warn(
+              'Local Cognito session revoked. Central OAuth revocation failed.',
+            );
+            return appTarget.signOutUri;
+          })
+      : await (async () => {
+          if (logout.providerRefresh) {
+            try {
+              await this.provider.revoke(logout.providerRefresh, appTarget);
+            } catch {
+              this.logger.warn(
+                'Local Cognito session revoked. Provider revocation failed.',
+              );
+            }
+          }
+          return this.provider.logoutUrl(appTarget);
+        })();
     return {
-      signOutUrl: this.provider.logoutUrl(appTarget),
+      signOutUrl,
       userId: logout.userId,
       tenantId: logout.tenantId,
     };

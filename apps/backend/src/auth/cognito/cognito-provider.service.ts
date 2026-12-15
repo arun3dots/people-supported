@@ -1,11 +1,13 @@
 import {
   Injectable,
+  Optional,
   ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { createHash, createPublicKey } from 'node:crypto';
 import { z } from '@repo/schema';
+import { AccessClient } from '../../auth-access/integration/access-client';
 import { CognitoConfig, type CognitoAppTarget } from './cognito-config';
 import {
   CognitoMfaAssuranceException,
@@ -48,6 +50,8 @@ const idClaims = standardClaims.extend({
   nonce: z.string().optional(),
   auth_time: z.number().int().positive(),
   at_hash: z.string().optional(),
+  email: z.string().email().optional(),
+  email_verified: z.boolean().optional(),
   amr: z.array(z.string()).optional(),
   acr: z.string().optional(),
 });
@@ -71,6 +75,7 @@ export class CognitoProvider {
   constructor(
     private readonly config: CognitoConfig,
     private readonly jwt: JwtService,
+    @Optional() private readonly access?: AccessClient,
   ) {}
 
   authorize(
@@ -78,8 +83,14 @@ export class CognitoProvider {
     challenge: string,
     nonce: string,
     target: CognitoAppTarget = this.config.require().apps.web,
+    reauthenticate = false,
   ) {
     const settings = this.config.require();
+    if (settings.oauthDelegated) {
+      throw new ServiceUnavailableException(
+        'Cognito OAuth is delegated to Auth & Access.',
+      );
+    }
     const url = new URL('/oauth2/authorize', settings.managedOrigin);
     const params = new URLSearchParams({
       client_id: target.clientId,
@@ -94,12 +105,18 @@ export class CognitoProvider {
     if (settings.requiredAcrValues.length > 0) {
       params.set('acr_values', settings.requiredAcrValues.join(' '));
     }
+    if (reauthenticate) params.set('prompt', 'login');
     url.search = params.toString();
     return url.href;
   }
 
   logoutUrl(target: CognitoAppTarget = this.config.require().apps.web) {
     const settings = this.config.require();
+    if (settings.oauthDelegated) {
+      throw new ServiceUnavailableException(
+        'Cognito OAuth is delegated to Auth & Access.',
+      );
+    }
     const url = new URL('/logout', settings.managedOrigin);
     url.search = new URLSearchParams({
       client_id: target.clientId,
@@ -131,6 +148,23 @@ export class CognitoProvider {
     subject: string,
     target: CognitoAppTarget = this.config.require().apps.web,
   ) {
+    if (this.access?.delegatesOAuth()) {
+      const next = await this.access.refreshOAuth({
+        app: target.app,
+        subject,
+        refreshToken,
+      });
+      return {
+        subject: next.subject,
+        authenticatedAt: new Date(next.authenticatedAt),
+        refreshToken: next.refreshToken,
+        mfaVerified: next.mfaVerified,
+        ...(next.email ? { email: next.email } : {}),
+        ...(next.emailVerified !== undefined
+          ? { emailVerified: next.emailVerified }
+          : {}),
+      };
+    }
     const next = await this.tokens(
       {
         grant_type: 'refresh_token',
@@ -148,6 +182,10 @@ export class CognitoProvider {
     refreshToken: string,
     target: CognitoAppTarget = this.config.require().apps.web,
   ) {
+    if (this.access?.delegatesOAuth()) {
+      await this.access.revokeOAuth({ app: target.app, refreshToken });
+      return;
+    }
     await this.providerRequest(
       '/oauth2/revoke',
       { token: refreshToken },
@@ -161,6 +199,11 @@ export class CognitoProvider {
     target: CognitoAppTarget,
   ) {
     const settings = this.config.require();
+    if (settings.oauthDelegated) {
+      throw new ServiceUnavailableException(
+        'Cognito OAuth is delegated to Auth & Access.',
+      );
+    }
     const basic = Buffer.from(
       `${target.clientId}:${target.clientSecret}`,
     ).toString('base64');
@@ -236,6 +279,10 @@ export class CognitoProvider {
         authenticatedAt: new Date(id.auth_time * 1000),
         refreshToken: tokens.refresh_token,
         mfaVerified: assurance.mfaVerified,
+        ...(id.email ? { email: id.email.trim().toLowerCase() } : {}),
+        ...(id.email_verified !== undefined
+          ? { emailVerified: id.email_verified }
+          : {}),
       };
     } catch (error) {
       if (

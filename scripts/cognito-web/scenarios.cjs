@@ -311,26 +311,24 @@ async function runBrowserIntegrationScenarios({
     assert.equal(oidc.stats().logoutHits - beforeLogout, 1);
   });
 
-  // 9. Legacy password authentication compatibility on both portals
-  await step("9. Legacy email/password login fallback works on both Web and SuperAdmin", async () => {
+  // 9. Verify legacy password authentication is removed on both portals
+  await step("9. Legacy email/password login is removed on Web and SuperAdmin", async () => {
     await browser.clearAllCookies();
     await browser.goto(`${web}/login`);
-    await browser.fillInput("#email", "legacy-a@cantracare.test");
-    await browser.fillInput("#password", ids.password);
-    await browser.clickSelector('button[type="submit"]');
-    await browser.waitForUrl((u) => u.startsWith(`${web}/admin/dashboard`));
-    const webCookies = await browser.getAllCookies();
-    const webAccess = webCookies.find((c) => c.name === "access_token");
-    assert.equal(webAccess?.domain, "web.cantracare.test");
-    assert.equal(webAccess?.httpOnly, true);
+    assert.equal(await browser.pageText().then((t) => /Legacy password/i.test(t)), false);
+    const webLegacy = await apiFetchInPage(browser, "/api/auth/login", "POST", {
+      email: "legacy-a@cantracare.test",
+      password: ids.password,
+    });
+    assert.equal(webLegacy.status, 404);
 
     await browser.clearAllCookies();
     await browser.goto(`${admin}/login`);
-    await browser.fillInput("#email", "superadmin@cantracare.test");
-    await browser.fillInput("#password", ids.password);
-    await browser.clickSelector('button[type="submit"]');
-    await browser.waitForUrl((u) => u.startsWith(`${admin}/dashboard`));
-    await browser.waitForText(/Platform Overview/i);
+    const adminLegacy = await apiFetchInPage(browser, "/api/auth/login", "POST", {
+      email: "superadmin@cantracare.test",
+      password: ids.password,
+    });
+    assert.equal(adminLegacy.status, 404);
   });
 }
 

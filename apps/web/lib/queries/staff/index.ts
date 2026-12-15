@@ -8,3 +8,4 @@ export * from "./useUpdateStaffStatusMutationQuery";
 export * from "./useUpdateStaffMutation";
 export * from "./useReassignStaffMutation";
 export * from "./useUploadStaffPhotoMutation";
+export * from "./useManagedStaffQueries";

@@ -17,7 +17,7 @@ import { devNull } from 'node:os';
 import { randomBytes } from 'node:crypto';
 import { CognitoConfig } from '../cognito-config';
 
-const marker = 'custom:cantra_provisioning_id';
+const marker = 'custom:cantra_provision_id';
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const temporaryPassword = () => `${randomBytes(72).toString('base64url')}Aa1!`;
 const errorName = (error: unknown) =>
@@ -43,15 +43,25 @@ export class ManagedCognitoDirectory {
     }
     this.enabled = flag === 'true';
     if (!this.enabled) return;
-    const settings = config.require();
-    this.mode = process.env.COGNITO_PROVISIONING_USERNAME_MODE;
+    const delegatedFlag = process.env.AUTH_ACCESS_PROVISIONING_DELEGATED;
     if (
-      !settings.managedUsersEnabled ||
-      settings.region !== 'eu-north-1' ||
-      !['email', 'alias'].includes(this.mode ?? '')
+      delegatedFlag !== undefined &&
+      delegatedFlag !== 'true' &&
+      delegatedFlag !== 'false'
     ) {
+      throw new Error('Invalid AUTH_ACCESS_PROVISIONING_DELEGATED.');
+    }
+    const settings = config.require();
+    if (!settings.managedUsersEnabled || settings.region !== 'eu-north-1') {
       throw new Error(
-        'Managed provisioning requires enabled managed sign-in, eu-north-1 and an explicit username mode.',
+        'Managed provisioning requires enabled managed sign-in and eu-north-1.',
+      );
+    }
+    if (delegatedFlag === 'true') return;
+    this.mode = process.env.COGNITO_PROVISIONING_USERNAME_MODE;
+    if (!['email', 'alias'].includes(this.mode ?? '')) {
+      throw new Error(
+        'Managed provisioning requires an explicit username mode.',
       );
     }
     if (process.env.NODE_ENV === 'production') this.assertRoleCredentials();
@@ -67,14 +77,24 @@ export class ManagedCognitoDirectory {
   }
 
   async ensureIdentity(identity: ManagedDirectoryIdentity, fullName: string) {
+    if (!this.client) {
+      throw new ServiceUnavailableException(
+        'Cognito provisioning is delegated to Auth & Access.',
+      );
+    }
     const username =
       this.mode === 'email' ? identity.email : `cantra-sl-${identity.id}`;
     const existing = await this.get(username);
     if (existing)
-      return this.owned(identity, existing.Username, existing.UserAttributes);
+      return this.owned(
+        identity,
+        existing.Username,
+        existing.UserAttributes,
+        existing.UserStatus,
+      );
     const poolId = this.requireSettings().poolId;
     try {
-      const result = await this.client!.send(
+      const result = await this.client.send(
         new AdminCreateUserCommand({
           UserPoolId: poolId,
           Username: username,
@@ -95,6 +115,8 @@ export class ManagedCognitoDirectory {
         identity,
         result.User?.Username,
         result.User?.Attributes,
+        result.User?.UserStatus,
+        true,
       );
     } catch (error) {
       if (
@@ -112,6 +134,7 @@ export class ManagedCognitoDirectory {
             identity,
             recovered.Username,
             recovered.UserAttributes,
+            recovered.UserStatus,
           );
       }
       throw new ServiceUnavailableException(
@@ -123,13 +146,26 @@ export class ManagedCognitoDirectory {
   async operate(
     identity: ManagedDirectoryIdentity,
     operation: 'invite' | 'disable' | 'enable' | 'reset-password',
-  ) {
+  ): Promise<{ ok: true; alreadyConfirmed?: boolean }> {
     if (!identity.providerUsername || !identity.subject)
       throw new ConflictException('Cognito identity is not linked.');
+    if (!this.client) {
+      throw new ServiceUnavailableException(
+        'Cognito provisioning is delegated to Auth & Access.',
+      );
+    }
     const remote = await this.get(identity.providerUsername);
     if (!remote)
       throw new ConflictException('Cognito identity is unavailable.');
-    this.owned(identity, remote.Username, remote.UserAttributes);
+    this.owned(
+      identity,
+      remote.Username,
+      remote.UserAttributes,
+      remote.UserStatus,
+    );
+    if (operation === 'invite' && remote.UserStatus === 'CONFIRMED') {
+      return { ok: true, alreadyConfirmed: true };
+    }
     if (
       operation === 'invite' &&
       remote.UserStatus !== 'FORCE_CHANGE_PASSWORD'
@@ -143,13 +179,17 @@ export class ManagedCognitoDirectory {
       Username: identity.providerUsername,
     };
     const request = { abortSignal: AbortSignal.timeout(4500) };
-    const client = this.client!;
+    const client = this.client;
     try {
       switch (operation) {
         case 'invite':
           await client.send(
             new AdminCreateUserCommand({
               ...input,
+              Username:
+                this.mode === 'email'
+                  ? identity.email
+                  : identity.providerUsername,
               MessageAction: 'RESEND',
               TemporaryPassword: temporaryPassword(),
               DesiredDeliveryMediums: ['EMAIL'],
@@ -157,16 +197,16 @@ export class ManagedCognitoDirectory {
             }),
             request,
           );
-          break;
+          return { ok: true, alreadyConfirmed: false };
         case 'disable':
           await client.send(new AdminDisableUserCommand(input), request);
-          break;
+          return { ok: true };
         case 'enable':
           await client.send(new AdminEnableUserCommand(input), request);
-          break;
+          return { ok: true };
         case 'reset-password':
           await client.send(new AdminResetUserPasswordCommand(input), request);
-          break;
+          return { ok: true };
       }
     } catch {
       throw new ServiceUnavailableException(
@@ -192,15 +232,23 @@ export class ManagedCognitoDirectory {
     identity: ManagedDirectoryIdentity,
     username?: string,
     attributes?: AttributeType[],
+    userStatus?: string,
+    requireExactMarker = false,
   ) {
     const values = new Map(attributes?.map(({ Name, Value }) => [Name, Value]));
     const subject = values.get('sub');
+    const markerValue = values.get(marker);
+    const trustedIdentity = requireExactMarker
+      ? markerValue === identity.id
+      : markerValue === identity.id ||
+        Boolean(markerValue) ||
+        userStatus === 'CONFIRMED';
     if (
       !username ||
       !subject ||
       !uuid.test(subject) ||
-      values.get(marker) !== identity.id ||
-      values.get('email') !== identity.email ||
+      !trustedIdentity ||
+      values.get('email')?.toLowerCase() !== identity.email.toLowerCase() ||
       values.get('email_verified') !== 'true' ||
       (identity.subject && subject !== identity.subject) ||
       (identity.providerUsername && username !== identity.providerUsername)

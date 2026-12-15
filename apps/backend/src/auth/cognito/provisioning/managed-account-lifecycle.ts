@@ -3,6 +3,12 @@ import { prisma, type PrismaTransactionClient } from '@repo/db';
 import { clearedCredentials } from '../cognito-identity';
 import { ManagedCognitoDirectory } from './managed-cognito-directory';
 import { lockManagedAccount } from './managed-account-verification';
+import {
+  ensureRemoteDirectory,
+  operateRemoteDirectory,
+  type DirectoryAccess,
+  type ProvisioningAccess,
+} from './managed-account-directory.util';
 
 async function currentAccount(
   tx: PrismaTransactionClient,
@@ -24,6 +30,8 @@ async function currentAccount(
           email: true,
           cognitoSub: true,
           fullName: true,
+          tenantId: true,
+          role: { select: { name: true } },
           isActive: true,
           deletedAt: true,
           authMode: true,
@@ -63,8 +71,10 @@ function failureCode(error: unknown, fallback: string) {
 export async function linkManagedIdentity(
   directory: ManagedCognitoDirectory,
   userId: string,
+  access?: ProvisioningAccess,
 ) {
-  const { poolId } = directory.requireSettings();
+  const { poolId, issuer } = directory.requireSettings();
+  let failure = 'IDENTITY_PROVISIONING_FAILED';
   try {
     await prisma.$transaction(
       async (tx) => {
@@ -73,10 +83,26 @@ export async function linkManagedIdentity(
         if (current.phase !== 'ProvisionIdentity') return;
         if (!current.verifiedAt || !current.accessRequested)
           throw new ConflictException('Account is not ready for provisioning.');
-        const remote = await directory.ensureIdentity(
+        const tenantId = current.user.tenantId ?? undefined;
+        const remote = await ensureRemoteDirectory(
+          directory,
           current.identity,
+          tenantId,
           current.user.fullName,
+          access,
         );
+        if (access && tenantId && (await access.isEnrolled(tenantId))) {
+          failure = 'ACCESS_ENROLLMENT_FAILED';
+          await access.completeStaff({
+            tenantId,
+            issuer,
+            subject: remote.subject,
+            productUserId: userId,
+            name: current.user.fullName,
+            roleKey: current.user.role.name.toLowerCase(),
+          });
+          failure = 'IDENTITY_PROVISIONING_FAILED';
+        }
         const update = await tx.user.updateMany({
           where: {
             id: userId,
@@ -109,7 +135,7 @@ export async function linkManagedIdentity(
     if (error instanceof NotFoundException) throw error;
     await prisma.cognitoProvisioning.updateMany({
       where: { userId, poolId, phase: 'ProvisionIdentity' },
-      data: { lastError: failureCode(error, 'IDENTITY_PROVISIONING_FAILED') },
+      data: { lastError: failureCode(error, failure) },
     });
     return false;
   }
@@ -120,10 +146,11 @@ export async function sendManagedInvitation(
   directory: ManagedCognitoDirectory,
   userId: string,
   resend: boolean,
+  access?: DirectoryAccess,
 ) {
   const { poolId } = directory.requireSettings();
   const startedAt = new Date();
-  const identity = await prisma.$transaction(async (tx) => {
+  const pending = await prisma.$transaction(async (tx) => {
     await lockManagedAccount(tx, userId);
     const current = await currentAccount(tx, userId, poolId);
     if (
@@ -149,11 +176,12 @@ export async function sendManagedInvitation(
         lastError: null,
       },
     });
-    return current.identity;
+    return { identity: current.identity, tenantId: current.user.tenantId };
   });
-  if (!identity) return;
+  if (!pending) return;
 
   let errorCode: string | null = null;
+  let alreadyConfirmed = false;
   try {
     // Hold the row through the provider call to avoid out-of-order disable/enable operations.
     await prisma.$transaction(
@@ -167,7 +195,14 @@ export async function sendManagedInvitation(
         ) {
           throw new ConflictException('The invitation was superseded.');
         }
-        await directory.operate(identity, 'invite');
+        const opResult = await operateRemoteDirectory(
+          directory,
+          pending.identity,
+          pending.tenantId,
+          'invite',
+          access,
+        );
+        alreadyConfirmed = Boolean(opResult?.alreadyConfirmed);
       },
       { timeout: 14_000 },
     );
@@ -183,7 +218,11 @@ export async function sendManagedInvitation(
       invitationDelivery: 'Sending',
     },
     data: {
-      ...(errorCode ? {} : { phase: 'Invited' }),
+      ...(errorCode
+        ? {}
+        : alreadyConfirmed
+          ? { phase: 'Activated', activatedAt: new Date() }
+          : { phase: 'Invited' }),
       invitationDelivery: errorCode ? 'Failed' : 'Sent',
       lastError: errorCode,
     },
@@ -194,6 +233,7 @@ export async function updateManagedAccess(
   directory: ManagedCognitoDirectory,
   userId: string,
   action: 'disable' | 'enable' | 'reset-password',
+  access?: DirectoryAccess,
 ) {
   const { poolId, issuer } = directory.requireSettings();
   if (action === 'disable') {
@@ -204,7 +244,13 @@ export async function updateManagedAccess(
         where: { id: userId },
         data: { isActive: false },
       });
-      await revokeManagedAccess(tx, userId, issuer, current.identity.subject);
+      await revokeManagedAccess(
+        tx,
+        userId,
+        issuer,
+        current.identity.subject,
+        'session',
+      );
       await tx.cognitoProvisioning.update({
         where: { userId },
         data: {
@@ -232,11 +278,23 @@ export async function updateManagedAccess(
         );
       }
       if (action === 'reset-password')
-        await revokeManagedAccess(tx, userId, issuer, current.identity.subject);
+        await revokeManagedAccess(
+          tx,
+          userId,
+          issuer,
+          current.identity.subject,
+          'global',
+        );
       let lastError: string | null = null;
       if (current.identity.subject) {
         try {
-          await directory.operate(current.identity, action);
+          await operateRemoteDirectory(
+            directory,
+            current.identity,
+            current.user.tenantId,
+            action,
+            access,
+          );
         } catch (error) {
           lastError = failureCode(error, 'PROVIDER_ACTION_FAILED');
         }
@@ -266,13 +324,27 @@ async function revokeManagedAccess(
   userId: string,
   issuer: string,
   subject: string | null,
+  scope: 'session' | 'global',
 ) {
   const now = new Date();
   if (subject) {
-    await tx.$executeRaw`INSERT INTO "CognitoRevocation" ("issuer", "subject", "revokedBefore")
+    const otherActive =
+      scope === 'global'
+        ? 0
+        : await tx.user.count({
+            where: {
+              cognitoSub: subject,
+              id: { not: userId },
+              isActive: true,
+              deletedAt: null,
+            },
+          });
+    if (otherActive === 0) {
+      await tx.$executeRaw`INSERT INTO "CognitoRevocation" ("issuer", "subject", "revokedBefore")
       VALUES (${issuer}, ${subject}, ${now})
       ON CONFLICT ("issuer", "subject") DO UPDATE SET "revokedBefore" =
       GREATEST("CognitoRevocation"."revokedBefore", EXCLUDED."revokedBefore")`;
+    }
   }
   await tx.cognitoSession.updateMany({
     where: { userId, revokedAt: null },

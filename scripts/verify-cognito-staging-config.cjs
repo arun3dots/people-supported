@@ -40,26 +40,10 @@ function parseArgs(argv) {
 function parseEndpoint(raw, label, expectedPath, allowLocal) {
   if (!raw) throw new Error(`Missing required setting: ${label}`);
   let url;
-  try {
-    url = new URL(raw);
-  } catch {
-    throw new Error(`Invalid URL for ${label}`);
-  }
+  try { url = new URL(raw); } catch { throw new Error(`Invalid URL for ${label}`); }
   const host = url.hostname.toLowerCase();
-  const isLocal =
-    allowLocal &&
-    url.protocol === "http:" &&
-    (["localhost", "127.0.0.1", "[::1]"].includes(host) ||
-      host.endsWith(".cantracare.test") ||
-      host.endsWith(".localhost"));
-  if (
-    (url.protocol !== "https:" && !isLocal) ||
-    url.username ||
-    url.password ||
-    url.search ||
-    url.hash ||
-    url.pathname !== expectedPath
-  ) {
+  const isLocal = allowLocal && url.protocol === "http:" && (["localhost", "127.0.0.1", "[::1]"].includes(host) || host.endsWith(".cantracare.test") || host.endsWith(".localhost"));
+  if ((url.protocol !== "https:" && !isLocal) || url.username || url.password || url.search || url.hash || url.pathname !== expectedPath) {
     throw new Error(`Invalid endpoint protocol, credentials, or path for ${label}`);
   }
   if (!allowLocal && /^api[.-]/i.test(host)) {
@@ -105,14 +89,6 @@ function validateFrontendEnv(label, env, backendEnv, errors, warnings, backendPu
     errors.push(`${label}: missing COGNITO_APP_PUBLIC_KEY_B64`);
   } else {
     matchedKey = checkPublicKey(label, env.COGNITO_APP_PUBLIC_KEY_B64, backendPubPem, errors);
-  }
-  const legacyActive = env.LEGACY_AUTH_ENABLED !== "false" || backendEnv.LEGACY_AUTH_ENABLED !== "false";
-  if (legacyActive) {
-    if (!env.JWT_SECRET || env.JWT_SECRET.length < 32) {
-      (strict ? errors : warnings).push(`${label}: JWT_SECRET must be >= 32 chars when legacy auth is enabled`);
-    } else if (backendEnv.JWT_SECRET && env.JWT_SECRET !== backendEnv.JWT_SECRET) {
-      errors.push(`${label}: JWT_SECRET does not match backend JWT_SECRET`);
-    }
   }
   return matchedKey;
 }
@@ -192,21 +168,26 @@ async function main() {
     errors.push("COGNITO_ISSUER must match AWS User Pool issuer URL");
   }
 
+  const oauthDelegated = backendEnv.AUTH_ACCESS_OAUTH_DELEGATED === "true";
+  const accessMode = backendEnv.AUTH_ACCESS_ENROLLMENT_MODE?.trim();
+  const rawAccessTenants = backendEnv.AUTH_ACCESS_TENANT_IDS?.trim();
+  const accessConfigured = Boolean(rawAccessTenants || accessMode === "dynamic" || accessMode === "all");
   let managed;
   let webCb;
   let webOut;
-  try { managed = parseEndpoint(backendEnv.COGNITO_MANAGED_LOGIN_URL, "COGNITO_MANAGED_LOGIN_URL", "/", allowLocal); } catch (e) { errors.push(e.message); }
+  if (!oauthDelegated || backendEnv.COGNITO_MANAGED_LOGIN_URL) {
+    try { managed = parseEndpoint(backendEnv.COGNITO_MANAGED_LOGIN_URL, "COGNITO_MANAGED_LOGIN_URL", "/", allowLocal); } catch (e) { errors.push(e.message); }
+  }
+  if (oauthDelegated && !accessConfigured) errors.push("AUTH_ACCESS_OAUTH_DELEGATED requires Auth & Access configuration");
   try { webCb = parseEndpoint(backendEnv.COGNITO_CALLBACK_URL, "COGNITO_CALLBACK_URL", "/api/auth/cognito/callback", allowLocal); } catch (e) { errors.push(e.message); }
   try { webOut = parseEndpoint(backendEnv.COGNITO_SIGN_OUT_URL, "COGNITO_SIGN_OUT_URL", "/login", allowLocal); } catch (e) { errors.push(e.message); }
   if (webCb && webOut && webCb.origin !== webOut.origin) {
     errors.push("COGNITO_CALLBACK_URL and COGNITO_SIGN_OUT_URL must share exact web origin");
   }
 
-  if (!backendEnv.COGNITO_CLIENT_ID || !CLIENT_ID_RE.test(backendEnv.COGNITO_CLIENT_ID)) {
-    errors.push("COGNITO_CLIENT_ID is missing or malformed");
-  }
-  if (!backendEnv.COGNITO_CLIENT_SECRET || backendEnv.COGNITO_CLIENT_SECRET.length < 16) {
-    errors.push("COGNITO_CLIENT_SECRET is missing or too short");
+  if (!oauthDelegated) {
+    if (!backendEnv.COGNITO_CLIENT_ID || !CLIENT_ID_RE.test(backendEnv.COGNITO_CLIENT_ID)) errors.push("COGNITO_CLIENT_ID is missing or malformed");
+    if (!backendEnv.COGNITO_CLIENT_SECRET || backendEnv.COGNITO_CLIENT_SECRET.length < 16) errors.push("COGNITO_CLIENT_SECRET is missing or too short");
   }
 
   const hasSuperAdmin = Boolean(
@@ -228,15 +209,17 @@ async function main() {
     if (adminOut && webOut && adminOut.origin === webOut.origin) {
       errors.push("SuperAdmin and Web origins must be distinct");
     }
-    if (!backendEnv.COGNITO_SUPERADMIN_CLIENT_ID || !CLIENT_ID_RE.test(backendEnv.COGNITO_SUPERADMIN_CLIENT_ID)) {
-      errors.push("COGNITO_SUPERADMIN_CLIENT_ID is missing or malformed");
-    } else if (backendEnv.COGNITO_SUPERADMIN_CLIENT_ID === backendEnv.COGNITO_CLIENT_ID) {
-      errors.push("COGNITO_SUPERADMIN_CLIENT_ID must differ from COGNITO_CLIENT_ID");
-    }
-    if (!backendEnv.COGNITO_SUPERADMIN_CLIENT_SECRET || backendEnv.COGNITO_SUPERADMIN_CLIENT_SECRET.length < 16) {
-      errors.push("COGNITO_SUPERADMIN_CLIENT_SECRET is missing or too short");
-    } else if (backendEnv.COGNITO_SUPERADMIN_CLIENT_SECRET === backendEnv.COGNITO_CLIENT_SECRET) {
-      errors.push("COGNITO_SUPERADMIN_CLIENT_SECRET must differ from COGNITO_CLIENT_SECRET");
+    if (!oauthDelegated) {
+      if (!backendEnv.COGNITO_SUPERADMIN_CLIENT_ID || !CLIENT_ID_RE.test(backendEnv.COGNITO_SUPERADMIN_CLIENT_ID)) {
+        errors.push("COGNITO_SUPERADMIN_CLIENT_ID is missing or malformed");
+      } else if (backendEnv.COGNITO_SUPERADMIN_CLIENT_ID === backendEnv.COGNITO_CLIENT_ID) {
+        errors.push("COGNITO_SUPERADMIN_CLIENT_ID must differ from COGNITO_CLIENT_ID");
+      }
+      if (!backendEnv.COGNITO_SUPERADMIN_CLIENT_SECRET || backendEnv.COGNITO_SUPERADMIN_CLIENT_SECRET.length < 16) {
+        errors.push("COGNITO_SUPERADMIN_CLIENT_SECRET is missing or too short");
+      } else if (backendEnv.COGNITO_SUPERADMIN_CLIENT_SECRET === backendEnv.COGNITO_CLIENT_SECRET) {
+        errors.push("COGNITO_SUPERADMIN_CLIENT_SECRET must differ from COGNITO_CLIENT_SECRET");
+      }
     }
   }
 
@@ -249,9 +232,45 @@ async function main() {
     if (adminOut && !allowedSignOuts.has(adminOut.href)) errors.push("COGNITO_ALLOWED_SIGN_OUT_URLS must include COGNITO_SUPERADMIN_SIGN_OUT_URL");
   }
 
+  const managedUsers = backendEnv.COGNITO_MANAGED_USERS_ENABLED === "true";
   const pilotIds = (backendEnv.COGNITO_PILOT_USER_IDS || "").split(",").map((s) => s.trim()).filter(Boolean);
-  if (pilotIds.length === 0 || pilotIds.some((id) => !UUID_RE.test(id))) {
-    errors.push("COGNITO_PILOT_USER_IDS must contain one or more valid UUIDs");
+  if (pilotIds.some((id) => !UUID_RE.test(id))) {
+    errors.push("COGNITO_PILOT_USER_IDS must contain valid UUIDs");
+  }
+  const platformAdminEmails = (backendEnv.PLATFORM_ADMIN_EMAILS || "")
+    .split(",")
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+  if (platformAdminEmails.some((email) => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) {
+    errors.push("PLATFORM_ADMIN_EMAILS must contain valid email addresses");
+  }
+  if (backendEnv.COGNITO_PROVISIONING_ENABLED === "true") {
+    const delegated = backendEnv.AUTH_ACCESS_PROVISIONING_DELEGATED === "true";
+    if (!managedUsers) errors.push("COGNITO_PROVISIONING_ENABLED requires COGNITO_MANAGED_USERS_ENABLED='true'");
+    if ((backendEnv.COGNITO_REGION || poolRegion) !== "eu-north-1") errors.push("COGNITO_PROVISIONING_ENABLED requires eu-north-1");
+    if (!delegated && !["email", "alias"].includes(backendEnv.COGNITO_PROVISIONING_USERNAME_MODE || "")) {
+      errors.push("COGNITO_PROVISIONING_USERNAME_MODE must be 'email' or 'alias'");
+    }
+    if (delegated && !accessConfigured) errors.push("AUTH_ACCESS_PROVISIONING_DELEGATED requires Auth & Access configuration");
+    if (webEnv && webEnv.NEXT_PUBLIC_COGNITO_PROVISIONING_ENABLED !== "true") errors.push("web: NEXT_PUBLIC_COGNITO_PROVISIONING_ENABLED must be 'true'");
+  }
+  if (accessMode !== undefined && !["allowlist", "dynamic", "all"].includes(accessMode)) {
+    errors.push("AUTH_ACCESS_ENROLLMENT_MODE must be allowlist, dynamic, or all");
+  }
+  if (backendEnv.AUTH_ACCESS_AUTO_SYNC_PRODUCT !== undefined && !["true", "false"].includes(backendEnv.AUTH_ACCESS_AUTO_SYNC_PRODUCT)) {
+    errors.push("AUTH_ACCESS_AUTO_SYNC_PRODUCT must be 'true' or 'false' when set");
+  }
+  if ((accessMode === "dynamic" || accessMode === "all") && rawAccessTenants) {
+    errors.push("AUTH_ACCESS_TENANT_IDS cannot be combined with AUTH_ACCESS_ENROLLMENT_MODE=dynamic|all");
+  }
+  if (accessMode === "allowlist" && !rawAccessTenants) errors.push("AUTH_ACCESS_ENROLLMENT_MODE=allowlist requires AUTH_ACCESS_TENANT_IDS");
+  const accessTenants = (rawAccessTenants || "").split(",").map((s) => s.trim()).filter(Boolean);
+  if (rawAccessTenants && (accessTenants.length === 0 || accessTenants.some((id) => !UUID_RE.test(id)))) {
+    errors.push("AUTH_ACCESS_TENANT_IDS must contain valid UUIDs");
+  }
+  if (accessConfigured) {
+    try { parseEndpoint(backendEnv.AUTH_ACCESS_URL, "AUTH_ACCESS_URL", "/", allowLocal); } catch (e) { errors.push(e.message); }
+    if (!/^[A-Za-z0-9_-]{43,128}$/.test(backendEnv.AUTH_ACCESS_SERVICE_TOKEN || "")) errors.push("AUTH_ACCESS_SERVICE_TOKEN is missing or malformed");
   }
 
   let backendPubPem = null;
@@ -273,9 +292,6 @@ async function main() {
   const cors = new Set((backendEnv.CORS_ORIGINS || "").split(",").map((v) => v.trim().replace(/\/+$/, "")).filter(Boolean));
   if (webOut && !cors.has(webOut.origin)) errors.push("CORS_ORIGINS must include web origin");
   if (adminOut && !cors.has(adminOut.origin)) errors.push("CORS_ORIGINS must include superadmin origin");
-  if (!backendEnv.JWT_SECRET || backendEnv.JWT_SECRET === "secretKey" || backendEnv.JWT_SECRET.length < 32) {
-    errors.push("JWT_SECRET must be >= 32 characters and not 'secretKey'");
-  }
 
   let verifiedPubKey = backendEnv.COGNITO_APP_PUBLIC_KEY_B64
     ? checkPublicKey("env", backendEnv.COGNITO_APP_PUBLIC_KEY_B64, backendPubPem, errors)
@@ -309,9 +325,7 @@ async function main() {
     return;
   }
   const oidcNote = args.checkOidc ? (isMockIssuer ? "verified-mock" : "verified-aws") : "not-checked";
-  console.log(
-    `COGNITO_STAGE_CONFIG_OK (region=${backendEnv.COGNITO_REGION || poolRegion}, managed=${managed?.origin}, pilotCount=${pilotIds.length}, superAdmin=${Boolean(adminOut)}, oidc=${oidcNote}, live_aws=${liveAwsStatus})`,
-  );
+  console.log(`COGNITO_STAGE_CONFIG_OK (region=${backendEnv.COGNITO_REGION || poolRegion}, managed=${managed?.origin}, pilotCount=${pilotIds.length}, superAdmin=${Boolean(adminOut)}, oidc=${oidcNote}, live_aws=${liveAwsStatus})`);
 }
 
 void main().catch((err) => {

@@ -66,7 +66,6 @@ describeFixture(
         COGNITO_SUPERADMIN_SIGN_OUT_URL: `${adminOrigin}/login`,
         COOKIE_HOST_ONLY: 'true',
         ENFORCE_MFA: 'true',
-        LEGACY_AUTH_ENABLED: 'true',
         COGNITO_APP_PRIVATE_KEY_B64: Buffer.from(
           appKeys.privateKey.export({ format: 'pem', type: 'pkcs8' }),
         ).toString('base64'),

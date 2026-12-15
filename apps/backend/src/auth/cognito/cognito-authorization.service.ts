@@ -1,10 +1,12 @@
 import {
   Injectable,
   NotFoundException,
+  Optional,
   UnauthorizedException,
 } from '@nestjs/common';
 import { decrypt, encrypt, isEncrypted, prisma } from '@repo/db';
 import { randomBytes } from 'node:crypto';
+import { AccessClient } from '../../auth-access/integration/access-client';
 import { CognitoConfig, type CognitoAppKey } from './cognito-config';
 import { CognitoProvider, digest } from './cognito-provider.service';
 
@@ -54,17 +56,30 @@ export class CognitoAuthorization {
   constructor(
     private readonly config: CognitoConfig,
     private readonly provider: CognitoProvider,
+    @Optional() private readonly access?: AccessClient,
   ) {}
 
-  async start(app: CognitoAppKey = 'web') {
+  async start(app: CognitoAppKey = 'web', reauthenticate = false) {
     const target = this.config.require().apps[app];
     if (!target) throw new NotFoundException();
+    if (this.access?.delegatesOAuth()) {
+      await prisma.cognitoSession.deleteMany({
+        where: { expiresAt: { lte: new Date() } },
+      });
+      return this.access.startOAuth({ app, reauthenticate });
+    }
     const state = newSecret();
     const nonce = newSecret();
     const verifier = newSecret();
     const binding = newSecret();
     const now = new Date();
-    const url = this.provider.authorize(state, digest(verifier), nonce, target);
+    const url = this.provider.authorize(
+      state,
+      digest(verifier),
+      nonce,
+      target,
+      reauthenticate,
+    );
     await prisma.$transaction([
       prisma.cognitoLoginAttempt.deleteMany({
         where: { expiresAt: { lte: now } },
@@ -102,6 +117,24 @@ export class CognitoAuthorization {
     }
     const target = this.config.require().apps[expectedApp];
     if (!target) throw new NotFoundException();
+    if (this.access?.delegatesOAuth()) {
+      const identity = await this.access.exchangeOAuth({
+        app: expectedApp,
+        state,
+        code,
+        binding,
+      });
+      return {
+        subject: identity.subject,
+        authenticatedAt: new Date(identity.authenticatedAt),
+        refreshToken: identity.refreshToken,
+        mfaVerified: identity.mfaVerified,
+        ...(identity.email ? { email: identity.email } : {}),
+        ...(identity.emailVerified !== undefined
+          ? { emailVerified: identity.emailVerified }
+          : {}),
+      };
+    }
     const where = {
       stateHash: digest(state),
       bindingHash: digest(binding),

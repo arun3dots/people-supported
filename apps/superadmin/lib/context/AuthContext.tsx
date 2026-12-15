@@ -37,15 +37,16 @@ interface User {
 interface AuthContextType {
   user: User | null;
   loading: boolean;
-  login: (data: { email: string; password: string }) => Promise<void>;
   logout: () => Promise<void>;
   refreshUser: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
-/** Interval for silent token refresh (12 minutes — before 15m access token expires) */
-const REFRESH_INTERVAL_MS = 12 * 60 * 1000;
+/** Match 5h backend ACCESS_TOKEN_TTL with a 5m proactive refresh buffer */
+const ACCESS_TOKEN_LIFETIME_MS = 5 * 60 * 60 * 1000;
+const REFRESH_MARGIN_MS = 5 * 60 * 1000;
+const REFRESH_INTERVAL_MS = ACCESS_TOKEN_LIFETIME_MS - REFRESH_MARGIN_MS;
 
 function isSuperAdminUser(user: User): boolean {
   return (
@@ -165,22 +166,6 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     [stopRefreshTimer],
   );
 
-  const login = async (data: { email: string; password: string }) => {
-    const res = await fetch(`${API_URL}/auth/login`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(data),
-      credentials: "include",
-    });
-
-    if (!res.ok) {
-      const err = (await res.json().catch(() => ({}))) as { message?: string };
-      throw new Error(err.message || "Login failed");
-    }
-
-    await refreshUser();
-  };
-
   const logout = async () => {
     beginLogout();
     stopRefreshTimer();
@@ -203,7 +188,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
 
   return (
     <AuthContext.Provider
-      value={{ user, loading, login, logout, refreshUser }}
+      value={{ user, loading, logout, refreshUser }}
     >
       {children}
     </AuthContext.Provider>

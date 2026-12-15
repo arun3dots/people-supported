@@ -1,6 +1,7 @@
-import { Button, Text } from "@repo/ui/components/ui";
+import Image from "next/image";
+import { Button } from "@repo/ui/components/ui";
+import { CognitoDirectLoginForm } from "./components/CognitoDirectLoginForm";
 import { CognitoLoginContinuation } from "./components/CognitoLoginContinuation";
-import { LoginForm } from "./components/LoginForm";
 import { LoginHero } from "./components/LoginHero";
 
 export const dynamic = "force-dynamic";
@@ -29,12 +30,7 @@ export default async function LoginPage({
     next?: string | string[];
   }>;
 }) {
-  const enabled =
-    process.env.COGNITO_AUTH_ENABLED === "true" &&
-    (process.env.COGNITO_SUPERADMIN_AUTH_ENABLED === "true" ||
-      Boolean(process.env.COGNITO_SUPERADMIN_CALLBACK_URL));
-  const legacyEnabled =
-    !enabled || process.env.LEGACY_AUTH_ENABLED !== "false";
+  const directEnabled = process.env.COGNITO_DIRECT_LOGIN_ENABLED === "true";
   const params = await searchParams;
   const cognito = firstParam(params.cognito);
   const reason = firstParam(params.reason);
@@ -50,34 +46,34 @@ export default async function LoginPage({
   }
 
   return (
-    <div className="flex min-h-screen w-full bg-white font-sans">
+    <div className="flex min-h-screen w-full bg-slate-50 font-sans overflow-hidden">
       {/* Left side - Login Form */}
-      <div className="flex w-full flex-col justify-center lg:w-1/2 p-8 lg:p-16 xl:p-24 relative">
-        <div className="absolute top-8 left-8 flex items-center gap-3">
-          <img
-            src="/primary-logo.png"
-            alt="Cantra Care"
-            className="h-7 w-auto"
-          />
-          <span className="text-2xs font-bold text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded uppercase tracking-wider">
-            SuperAdmin
-          </span>
-        </div>
-
-        <div className="mx-auto w-full max-w-md space-y-5">
-          <div className="text-left text-slate-900 mt-12">
-            <Text
-              as="h1"
-              size="xl"
-              weight="bold"
-              className="text-slate-900 tracking-tight"
-            >
-              SuperAdmin Portal
-            </Text>
-            <Text size="xs" variant="subdued" className="mt-1">
-              Enter your administrative credentials to access the system control
-              panel.
-            </Text>
+      <div className="flex w-full lg:w-1/2 items-center justify-center p-6 sm:p-12 lg:p-16">
+        <div className="bg-white rounded-2xl p-8 sm:p-12 shadow-xl border border-slate-100/80 max-w-md w-full space-y-6">
+          <div className="flex flex-col items-center text-center space-y-3">
+            <div className="flex items-center justify-center gap-2.5">
+              <Image
+                unoptimized
+                src="/primary-logo.png"
+                alt="Cantra Care"
+                width={160}
+                height={44}
+                className="h-10 w-auto object-contain"
+                priority
+              />
+              <span className="text-xs font-bold text-emerald-800 bg-emerald-50 border border-emerald-200/70 px-2.5 py-0.5 rounded-full uppercase tracking-wider">
+                SuperAdmin
+              </span>
+            </div>
+            <div className="space-y-1.5">
+              <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight">
+                SuperAdmin Portal
+              </h1>
+              <p className="text-sm font-medium text-slate-500">
+                Enter your administrative credentials to access the system control
+                panel.
+              </p>
+            </div>
           </div>
 
           {alertMessage && (
@@ -89,21 +85,20 @@ export default async function LoginPage({
             </p>
           )}
 
-          {enabled && (
-            <div className="space-y-3">
-              {cognito === "complete" && (
-                <CognitoLoginContinuation
-                  mode="complete"
-                  nextPath={nextPath}
-                />
-              )}
+          <div className="space-y-3">
+            {cognito === "complete" && (
+              <CognitoLoginContinuation mode="complete" nextPath={nextPath} />
+            )}
+            {directEnabled ? (
+              <CognitoDirectLoginForm nextPath={nextPath} />
+            ) : (
               <Button asChild variant="outline" size="lg" className="w-full">
                 <a href={`/api${COGNITO_SUPERADMIN_START_PATH}`}>
                   Sign in with Cognito
                 </a>
               </Button>
-            </div>
-          )}
+            )}
+          </div>
 
           {reason === "session_expired" && cognito !== "complete" && (
             <CognitoLoginContinuation
@@ -111,18 +106,6 @@ export default async function LoginPage({
               nextPath={nextPath}
             />
           )}
-
-          {enabled && legacyEnabled && (
-            <div className="relative flex items-center py-1">
-              <div className="flex-grow border-t border-slate-200" />
-              <span className="mx-3 shrink-0 text-xs font-medium uppercase tracking-wider text-slate-400">
-                Or continue with password
-              </span>
-              <div className="flex-grow border-t border-slate-200" />
-            </div>
-          )}
-
-          {legacyEnabled && <LoginForm />}
         </div>
       </div>
 

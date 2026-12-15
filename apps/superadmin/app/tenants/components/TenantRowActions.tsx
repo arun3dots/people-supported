@@ -12,20 +12,32 @@ import {
   DropdownMenuTrigger,
   Text,
 } from "@repo/ui/components/ui";
-import { MoreHorizontal, Eye, Settings, History, Copy } from "lucide-react";
+import {
+  MoreHorizontal,
+  Eye,
+  Settings,
+  History,
+  Copy,
+  Send,
+} from "lucide-react";
 import type { Tenant } from "../../../lib/types/tenant";
 
 interface TenantRowActionsProps {
   tenant: Tenant;
   onCopyVerificationLink: (token: string) => void;
+  onProvisionCognito?: (tenant: Tenant) => void;
+  isProvisioningCognito?: boolean;
 }
 
 export function TenantRowActions({
   tenant,
   onCopyVerificationLink,
+  onProvisionCognito,
+  isProvisioningCognito = false,
 }: TenantRowActionsProps) {
-  const verificationToken =
-    tenant.status === "Pending" ? tenant.users?.[0]?.verificationToken : null;
+  const verificationToken = tenant.users?.[0]?.verificationToken ?? null;
+  const cognitoProvisioningEnabled =
+    process.env.NEXT_PUBLIC_COGNITO_PROVISIONING_ENABLED === "true";
 
   return (
     <DropdownMenu>
@@ -38,15 +50,28 @@ export function TenantRowActions({
           <MoreHorizontal className="size-4" />
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-52 p-1.5 bg-white">
-        {tenant.status === "Active" &&
-          process.env.NEXT_PUBLIC_COGNITO_PROVISIONING_ENABLED === "true" && (
-            <DropdownMenuItem asChild>
-              <Link href={`/tenants/${encodeURIComponent(tenant.id)}/users`}>
-                Manage Cognito users
-              </Link>
-            </DropdownMenuItem>
-          )}
+      <DropdownMenuContent align="end" className="w-56 p-1.5 bg-white">
+        {cognitoProvisioningEnabled && (
+          <>
+            {tenant.status === "Active" && (
+              <DropdownMenuItem asChild>
+                <Link href={`/tenants/${encodeURIComponent(tenant.id)}/users`}>
+                  Manage Cognito users
+                </Link>
+              </DropdownMenuItem>
+            )}
+            {onProvisionCognito && (
+              <DropdownMenuItem
+                disabled={isProvisioningCognito}
+                className="rounded-lg px-2.5 py-2 flex items-center gap-2.5 cursor-pointer text-xs font-semibold text-emerald-800 focus:bg-emerald-50 focus:text-emerald-800"
+                onClick={() => onProvisionCognito(tenant)}
+              >
+                <Send className="size-3.5" />
+                <span>Send / Retry Cognito Invite</span>
+              </DropdownMenuItem>
+            )}
+          </>
+        )}
         <DropdownMenuLabel className="text-2xs uppercase tracking-wider text-slate-400 font-bold px-2.5 py-1.5">
           Lifecycle Management
         </DropdownMenuLabel>

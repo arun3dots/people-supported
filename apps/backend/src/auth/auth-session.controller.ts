@@ -3,6 +3,7 @@ import {
   Controller,
   ExecutionContext,
   ForbiddenException,
+  Get,
   Header,
   Injectable,
   Post,
@@ -13,10 +14,11 @@ import {
 } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import {
-  refreshTokenSchema,
-  type RefreshTokenDTO,
   switchBranchSchema,
   type SwitchBranchDTO,
+  switchOrganizationSchema,
+  type SwitchOrganizationDTO,
+  type UserOrganizationsResponseDTO,
 } from '@repo/schema';
 import type { Request, Response } from 'express';
 import { AuditService } from '../audit/audit.service';
@@ -25,15 +27,11 @@ import type { AuthenticatedRequest } from '../common/interfaces/request.interfac
 import { ZodValidationPipe } from '../common/pipes/zod.pipe';
 import {
   ACCESS_COOKIE_OPTIONS,
-  REFRESH_COOKIE_OPTIONS,
   clearAuthCookies,
   clearStaleDomainCookies,
   extractCookieValues,
-  extractJwtByAlg,
   isSecureCookieRequest,
 } from './auth-cookie.util';
-import { assertSafeBrowserOrigin } from './auth-origin.util';
-import { AuthService } from './auth.service';
 import {
   CognitoConfig,
   isLoopbackHost,
@@ -46,19 +44,12 @@ import {
 } from './cognito/cognito-sessions.service';
 import { setCognitoCookies } from './cognito/cognito.controller';
 
-function pickRefreshCookies(req: Request) {
+function extractCognitoRefreshCookie(req: Request): string | undefined {
   const all = extractCookieValues(req, 'refresh_token');
-  let cognito: string | undefined;
-  let legacy: string | undefined;
   for (let i = all.length - 1; i >= 0; i--) {
-    const val = all[i];
-    if (isCognitoRefresh(val)) {
-      cognito ??= val;
-    } else if (val) {
-      legacy ??= val;
-    }
+    if (isCognitoRefresh(all[i])) return all[i];
   }
-  return { cognito, legacy };
+  return undefined;
 }
 
 @Injectable()
@@ -66,7 +57,7 @@ export class SessionLogoutGuard extends JwtAuthGuard {
   async canActivate(context: ExecutionContext) {
     const req = context.switchToHttp().getRequest<Request>();
     return (
-      Boolean(pickRefreshCookies(req).cognito) || super.canActivate(context)
+      Boolean(extractCognitoRefreshCookie(req)) || super.canActivate(context)
     );
   }
 }
@@ -75,7 +66,6 @@ export class SessionLogoutGuard extends JwtAuthGuard {
 @Controller('auth')
 export class AuthSessionController {
   constructor(
-    private readonly legacy: AuthService,
     private readonly audit: AuditService,
     private readonly config: CognitoConfig,
     private readonly cognito: CognitoSessions,
@@ -107,58 +97,20 @@ export class AuthSessionController {
   async refresh(
     @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
-    @Body(new ZodValidationPipe(refreshTokenSchema.optional().default({})))
-    body?: RefreshTokenDTO,
   ) {
-    const { cognito, legacy } = pickRefreshCookies(req);
-    if (cognito) {
-      const target = this.checkOrigin(req);
-      const secure = isSecureCookieRequest(req, target.secure);
-      setCognitoCookies(
-        res,
-        secure,
-        await this.cognito.refresh(cognito, target),
-        req,
-      );
-      return { success: true };
-    }
-
-    assertSafeBrowserOrigin(req);
-    if (
-      process.env.COGNITO_AUTH_ENABLED === 'true' &&
-      process.env.LEGACY_AUTH_ENABLED === 'false' &&
-      !body?.refreshToken
-    ) {
-      throw new UnauthorizedException(
-        'Legacy password authentication is disabled.',
-      );
-    }
-    const oldRefreshToken = legacy || body?.refreshToken || '';
-    if (!oldRefreshToken)
+    const cognito = extractCognitoRefreshCookie(req);
+    if (!cognito) {
       throw new UnauthorizedException('No refresh token provided');
-    const accessToken =
-      extractJwtByAlg(req, 'access_token', 'HS256') ?? undefined;
-    const result = await this.legacy.refreshAccessToken(
-      oldRefreshToken,
-      accessToken,
+    }
+    const target = this.checkOrigin(req);
+    const secure = isSecureCookieRequest(req, target.secure);
+    setCognitoCookies(
+      res,
+      secure,
+      await this.cognito.refresh(cognito, target),
+      req,
     );
-    const secure = isSecureCookieRequest(req);
-    clearStaleDomainCookies(res, req, secure);
-    res.cookie(
-      'access_token',
-      result.access_token,
-      ACCESS_COOKIE_OPTIONS(secure),
-    );
-    res.cookie(
-      'refresh_token',
-      result.refresh_token,
-      REFRESH_COOKIE_OPTIONS(secure),
-    );
-    return {
-      success: true,
-      accessToken: result.access_token,
-      refreshToken: result.refresh_token,
-    };
+    return { success: true };
   }
 
   @UseGuards(SessionLogoutGuard)
@@ -169,54 +121,33 @@ export class AuthSessionController {
     @Req() req: AuthenticatedRequest,
     @Res({ passthrough: true }) res: Response,
   ) {
-    const { cognito } = pickRefreshCookies(req);
-    if (cognito) {
-      const target = this.checkOrigin(req);
-      const secure = isSecureCookieRequest(req, target.secure);
-      try {
-        const { userId, tenantId, signOutUrl } = await this.cognito.logout(
-          cognito,
-          target,
-        );
-        if (tenantId) {
-          await this.audit
-            .emitAuth({
-              actionType: 'LOGOUT',
-              userId,
-              tenantId,
-              entityType: 'User',
-              entityId: userId,
-              metadata: { provider: 'cognito', app: target.app },
-            })
-            .catch(() => {});
-        }
-        return { success: true, signOutUrl };
-      } finally {
-        clearAuthCookies(res, req, secure);
-      }
-    }
-    assertSafeBrowserOrigin(req);
-    if (cognitoRequestSession(req))
+    const cognito = extractCognitoRefreshCookie(req);
+    if (!cognito) {
       throw new UnauthorizedException('No session credential provided.');
-    if (req.user.tenantId) {
-      await this.audit
-        .emitAuth({
-          userId: req.user.userId,
-          tenantId: req.user.tenantId,
-          userEmail: req.user.email,
-          userFullName: req.user.fullName,
-          userRoleName: req.user.roleName,
-          actionType: 'LOGOUT',
-          entityType: 'User',
-          entityId: req.user.userId,
-          ipAddress: req.ip,
-          userAgent: req.headers['user-agent'],
-        })
-        .catch(() => {});
     }
-    await this.legacy.logout(req.user.userId);
-    clearAuthCookies(res, req, isSecureCookieRequest(req));
-    return { success: true };
+    const target = this.checkOrigin(req);
+    const secure = isSecureCookieRequest(req, target.secure);
+    try {
+      const { userId, tenantId, signOutUrl } = await this.cognito.logout(
+        cognito,
+        target,
+      );
+      if (tenantId) {
+        await this.audit
+          .emitAuth({
+            actionType: 'LOGOUT',
+            userId,
+            tenantId,
+            entityType: 'User',
+            entityId: userId,
+            metadata: { provider: 'cognito', app: target.app },
+          })
+          .catch(() => {});
+      }
+      return { success: true, signOutUrl };
+    } finally {
+      clearAuthCookies(res, req, secure);
+    }
   }
 
   @UseGuards(JwtAuthGuard)
@@ -227,39 +158,78 @@ export class AuthSessionController {
     @Res({ passthrough: true }) res: Response,
   ) {
     const session = cognitoRequestSession(req);
-    if (session) {
-      const target = this.checkOrigin(req);
-      const secure = isSecureCookieRequest(req, target.secure);
-      const result = await this.cognito.switchBranch(
-        session,
-        req.user.userId,
-        dto.branchId,
-        target.app,
-      );
-      clearStaleDomainCookies(res, req, secure);
-      res.cookie(
-        'access_token',
-        result.accessToken,
-        ACCESS_COOKIE_OPTIONS(secure),
-      );
-      return { success: true, activeBranchId: result.activeBranchId };
+    if (!session) {
+      throw new UnauthorizedException('Cognito session is unavailable.');
     }
-    assertSafeBrowserOrigin(req);
-    const refreshToken = pickRefreshCookies(req).legacy;
-    if (!refreshToken)
-      throw new UnauthorizedException('No refresh token provided');
-    const result = await this.legacy.switchBranch(
+    const target = this.checkOrigin(req);
+    const secure = isSecureCookieRequest(req, target.secure);
+    const result = await this.cognito.switchBranch(
+      session,
       req.user.userId,
-      refreshToken,
       dto.branchId,
+      target.app,
     );
-    const secure = isSecureCookieRequest(req);
     clearStaleDomainCookies(res, req, secure);
     res.cookie(
       'access_token',
-      result.access_token,
+      result.accessToken,
       ACCESS_COOKIE_OPTIONS(secure),
     );
     return { success: true, activeBranchId: result.activeBranchId };
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Get('organizations')
+  @Header('Cache-Control', 'no-store')
+  async organizations(
+    @Req() req: AuthenticatedRequest,
+  ): Promise<UserOrganizationsResponseDTO> {
+    const session = cognitoRequestSession(req);
+    if (!session) {
+      throw new UnauthorizedException('Cognito session is unavailable.');
+    }
+    const expectedApp =
+      req.user.roleName === 'SuperAdmin' && !req.user.tenantId
+        ? 'superadmin'
+        : 'web';
+    return this.cognito.listOrganizations(
+      session,
+      req.user.userId,
+      expectedApp,
+    );
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Post('switch-organization')
+  @Header('Cache-Control', 'no-store')
+  async switchOrganization(
+    @Body(new ZodValidationPipe(switchOrganizationSchema))
+    dto: SwitchOrganizationDTO,
+    @Req() req: AuthenticatedRequest,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const session = cognitoRequestSession(req);
+    if (!session) {
+      throw new UnauthorizedException('Cognito session is unavailable.');
+    }
+    const target = this.checkOrigin(req);
+    const secure = isSecureCookieRequest(req, target.secure);
+    const result = await this.cognito.switchOrganization(
+      session,
+      req.user.userId,
+      dto.tenantId,
+      target.app,
+    );
+    clearStaleDomainCookies(res, req, secure);
+    res.cookie(
+      'access_token',
+      result.accessToken,
+      ACCESS_COOKIE_OPTIONS(secure),
+    );
+    return {
+      success: true,
+      tenantId: result.tenantId,
+      activeBranchId: result.activeBranchId,
+    };
   }
 }

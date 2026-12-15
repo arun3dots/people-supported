@@ -17,11 +17,15 @@ import { TenantRowActions } from "./TenantRowActions";
 interface TenantsTableProps {
   tenants: Tenant[];
   onCopyVerificationLink: (token: string) => void;
+  onProvisionCognito?: (tenant: Tenant) => void;
+  provisioningTenantId?: string | null;
 }
 
 export function TenantsTable({
   tenants,
   onCopyVerificationLink,
+  onProvisionCognito,
+  provisioningTenantId,
 }: TenantsTableProps) {
   return (
     <div className="bg-surface-card-grey rounded-2xl overflow-hidden shadow-none border-none">
@@ -117,6 +121,8 @@ export function TenantsTable({
                   <TenantRowActions
                     tenant={tenant}
                     onCopyVerificationLink={onCopyVerificationLink}
+                    onProvisionCognito={onProvisionCognito}
+                    isProvisioningCognito={provisioningTenantId === tenant.id}
                   />
                 </TableCell>
               </TableRow>

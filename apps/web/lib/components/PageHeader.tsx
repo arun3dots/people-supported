@@ -8,6 +8,7 @@ import { useAuth } from "../context/AuthContext";
 import { HeaderSearch } from "./HeaderSearch";
 import { UserMenu } from "./UserMenu";
 import { BranchSwitcher } from "./BranchSwitcher";
+import { OrganizationSwitcher } from "./OrganizationSwitcher";
 import { NotificationDropdown } from "./NotificationDropdown";
 import { PushSubscriptionManager } from "./PushSubscriptionManager";
 
@@ -48,6 +49,7 @@ export function PageHeader() {
 
         {/* Frame 22: Right Container (Notifications & User Profile) */}
         <div className="flex items-center gap-[20px] sm:gap-[30px] shrink-0 ml-[20px] lg:ml-[74px]">
+          <OrganizationSwitcher />
           <BranchSwitcher />
           <NotificationDropdown />
           <UserMenu />

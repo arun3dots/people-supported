@@ -27,7 +27,7 @@ describe('Managed Cognito directory', () => {
     { Name: 'sub', Value: subject },
     { Name: 'email', Value: fixture.email },
     { Name: 'email_verified', Value: 'true' },
-    { Name: 'custom:cantra_provisioning_id', Value: fixture.id },
+    { Name: 'custom:cantra_provision_id', Value: fixture.id },
   ];
   const config = {
     require: () => ({
@@ -71,7 +71,7 @@ describe('Managed Cognito directory', () => {
       ForceAliasCreation: false,
       TemporaryPassword: expect.any(String),
       UserAttributes: expect.arrayContaining([
-        { Name: 'custom:cantra_provisioning_id', Value: fixture.id },
+        { Name: 'custom:cantra_provision_id', Value: fixture.id },
       ]),
     });
   });
@@ -135,5 +135,42 @@ describe('Managed Cognito directory', () => {
       ),
     ).rejects.toBeInstanceOf(ConflictException);
     expect(mockSend).toHaveBeenCalledTimes(1);
+  });
+
+  it('uses the verified email when resending invitations in email username mode', async () => {
+    process.env.COGNITO_PROVISIONING_USERNAME_MODE = 'email';
+    mockSend
+      .mockResolvedValueOnce({
+        Username: subject,
+        UserStatus: 'FORCE_CHANGE_PASSWORD',
+        UserAttributes: attributes,
+      })
+      .mockResolvedValueOnce({});
+    await new ManagedCognitoDirectory(config).operate(
+      { ...fixture, subject, providerUsername: subject },
+      'invite',
+    );
+    expect(mockSend.mock.calls[0][0]).toBeInstanceOf(AdminGetUserCommand);
+    const resend = mockSend.mock.calls[1][0] as AdminCreateUserCommand;
+    expect(resend).toBeInstanceOf(AdminCreateUserCommand);
+    expect(resend.input).toMatchObject({
+      UserPoolId: 'eu-north-1_Fixture',
+      Username: fixture.email,
+      MessageAction: 'RESEND',
+      DesiredDeliveryMediums: ['EMAIL'],
+      ForceAliasCreation: false,
+    });
+  });
+
+  it('skips AWS SDK client setup and role checks when delegated to Auth & Access', async () => {
+    process.env.NODE_ENV = 'production';
+    process.env.AUTH_ACCESS_PROVISIONING_DELEGATED = 'true';
+    delete process.env.COGNITO_PROVISIONING_USERNAME_MODE;
+    delete process.env.AWS_CONFIG_FILE;
+    const directory = new ManagedCognitoDirectory(config);
+    expect(directory.requireSettings().poolId).toBe('eu-north-1_Fixture');
+    await expect(
+      directory.ensureIdentity(fixture, 'Delegated Fixture'),
+    ).rejects.toBeInstanceOf(ServiceUnavailableException);
   });
 });

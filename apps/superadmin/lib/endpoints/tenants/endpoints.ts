@@ -8,6 +8,7 @@ export const SET_TENANT_STATUS = "SET_TENANT_STATUS";
 export const GET_MANAGED_TENANT_USERS = "GET_MANAGED_TENANT_USERS";
 export const CREATE_MANAGED_TENANT_USER = "CREATE_MANAGED_TENANT_USER";
 export const MANAGED_TENANT_USER_ACTION = "MANAGED_TENANT_USER_ACTION";
+export const PROVISION_TENANT_COGNITO = "PROVISION_TENANT_COGNITO";
 
 const tenantEndpoints: EndpointDetails = {
   [GET_MANAGED_TENANT_USERS]: {
@@ -41,6 +42,10 @@ const tenantEndpoints: EndpointDetails = {
   [SET_TENANT_STATUS]: {
     requestType: "PATCH",
     endpoint: "/api/super-admin/tenants/[id]/status",
+  },
+  [PROVISION_TENANT_COGNITO]: {
+    requestType: "POST",
+    endpoint: "/api/super-admin/tenants/[id]/provision-cognito",
   },
 };
 

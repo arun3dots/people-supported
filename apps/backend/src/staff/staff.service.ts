@@ -120,8 +120,8 @@ export class StaffService {
         'Invite new staff through managed account provisioning.',
       );
     }
-    const existingUser = await prisma.user.findUnique({
-      where: { email: createStaffDto.email },
+    const existingUser = await prisma.user.findFirst({
+      where: { tenantId, email: createStaffDto.email },
     });
     if (existingUser) {
       if (existingUser.deletedAt) {

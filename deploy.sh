@@ -4,7 +4,7 @@
 set -Eeuo pipefail
 
 APP_DIR="/home/ubuntu/apps/people-supported"
-BRANCH="main"
+BRANCH="${DEPLOY_BRANCH:-main}"
 
 echo "=========================================="
 echo " PEOPLE SUPPORTED - PRODUCTION DEPLOYMENT"
@@ -112,6 +112,9 @@ echo "===== BUILD APPLICATIONS ====="
 
 pnpm build
 
+echo '===== BUILD AUTH ACCESS ====='
+pnpm --filter auth-access build
+
 # Apply existing migrations only. No db push or seeding.
 apply_migrations() {
     echo
@@ -125,13 +128,34 @@ apply_migrations() {
 
 with_migration_env apply_migrations
 
+echo
+echo "===== APPLY AUTH ACCESS MIGRATIONS ====="
+
+AUTH_ACCESS_MIGRATE_ENV="/home/ubuntu/.config/people-supported/auth-access-migrate.env"
+
+if [ ! -r "$AUTH_ACCESS_MIGRATE_ENV" ]; then
+    echo "ERROR: Auth Access migrator environment missing."
+    exit 1
+fi
+
+(
+    set -a
+    source "$AUTH_ACCESS_MIGRATE_ENV"
+    set +a
+
+    : "${AUTH_ACCESS_DATABASE_URL:?Missing Auth Access migration URL}"
+
+    pnpm --filter auth-access db:migrate:deploy
+)
+
 # Restart the running production applications.
 echo
 echo "===== RESTART PM2 APPLICATIONS ====="
 
 # Keep the first KMS release on legacy writes, the existing AWS identity, and SES.
 KMS_FIELD_WRITES_ENABLED=false AWS_CREDENTIALS_MODE=default MAIL_PROVIDER=ses \
-    pm2 restart all --update-env
+RUNNER_TRACKING_ID="" \
+    pm2 startOrReload ecosystem.config.js --update-env
 pm2 save
 
 # Verify the applications respond locally.
@@ -163,9 +187,33 @@ check_endpoint() {
     return 1
 }
 
+check_auth_access() {
+    local name="Auth & Access"
+    local url="http://127.0.0.1:${AUTH_ACCESS_PORT:-4410}/internal/access/supported-living/check"
+    local attempt=1
+    local status=""
+
+    while [ "$attempt" -le 30 ]; do
+        status="$(curl -s -o /dev/null -w '%{http_code}' -X POST --max-time 10 "$url" || true)"
+
+        if [ "$status" = "401" ]; then
+            echo "OK: $name returned HTTP $status"
+            return 0
+        fi
+
+        echo "Waiting for $name (attempt $attempt/30)..."
+        sleep 5
+        attempt=$((attempt + 1))
+    done
+
+    echo "ERROR: $name health check failed. HTTP status: $status"
+    return 1
+}
+
 check_endpoint "Web" "http://127.0.0.1:3000/"
 check_endpoint "SuperAdmin" "http://127.0.0.1:3001/"
 check_endpoint "Backend API" "http://127.0.0.1:4400/api"
+check_auth_access
 
 echo
 echo "=========================================="

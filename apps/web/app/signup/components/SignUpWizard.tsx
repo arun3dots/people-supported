@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useForm } from "react-hook-form";
@@ -22,11 +22,9 @@ import {
 } from "../../../lib/queries/onboarding/useOnboarding";
 import { useRazorpayCheckout } from "../../../lib/billing/useRazorpayCheckout";
 import { fetchOpenOrder } from "../../../lib/queries/billing/useBilling";
-import { useAuth } from "../../../lib/context/AuthContext";
 
 export function SignUpWizard() {
   const router = useRouter();
-  const { login } = useAuth();
   const [step, setStep] = useState(1);
   const [error, setError] = useState("");
   const [result, setResult] = useState<OnboardResult | null>(null);
@@ -209,29 +207,8 @@ export function SignUpWizard() {
     }
   };
 
-  useEffect(() => {
-    if (paymentSuccess) {
-      const email = getValues("primaryContactEmail");
-      const password = getValues("password");
-      if (email && password) {
-        login({ email, password }).catch((err) => {
-          console.warn("Background auto-login failed:", err);
-        });
-      }
-    }
-  }, [paymentSuccess, getValues, login]);
-
-  const handleProceedToDashboard = async () => {
-    const email = getValues("primaryContactEmail");
-    const password = getValues("password");
-    if (email && password) {
-      try {
-        await login({ email, password });
-      } catch (err) {
-        console.warn("Auto-login before dashboard navigation failed:", err);
-      }
-    }
-    router.push("/admin/dashboard");
+  const handleProceedToDashboard = () => {
+    router.push("/login");
   };
 
   if (result) {

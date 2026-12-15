@@ -28,10 +28,15 @@ function VerifyContent() {
 
     const verify = async () => {
       try {
-        await makeAPICall(VERIFY_TENANT, {}, { token });
+        const res = await makeAPICall<{
+          success?: boolean;
+          cognitoProvisioned?: boolean;
+        }>(VERIFY_TENANT, {}, { token });
         setStatus("success");
         setMessage(
-          "Your email has been successfully verified! You can now log in to your dashboard.",
+          res?.cognitoProvisioned
+            ? "Your email is verified! Check your email for your Cognito temporary password to sign in (or sign in with your existing Cantra password if you already have an account)."
+            : "Your email has been successfully verified! You can now log in to your dashboard.",
         );
       } catch (error: unknown) {
         setStatus("error");

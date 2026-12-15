@@ -20,6 +20,9 @@ export function OnboardingSuccess({
   onBack,
   onCreateAnother,
 }: OnboardingSuccessProps) {
+  const cognitoOnboarding =
+    process.env.NEXT_PUBLIC_COGNITO_PROVISIONING_ENABLED === "true";
+
   return (
     <div className="max-w-2xl mx-auto py-8 text-center space-y-6 animate-in zoom-in-95 duration-300 font-sans">
       <div className="size-20 bg-emerald-100 text-emerald-800 rounded-3xl flex items-center justify-center mx-auto shadow-sm">
@@ -63,10 +66,14 @@ export function OnboardingSuccess({
           </div>
           <div>
             <Text as="h4" size="xs" weight="bold" className="text-amber-900">
-              Next Step: Verification &amp; Payment
+              {cognitoOnboarding
+                ? "Next Step: Payment & Cognito Invitation"
+                : "Next Step: Verification & Payment"}
             </Text>
             <Text size="xs" className="text-amber-800 leading-relaxed mt-0.5">
-              A verification email and a subscription payment link have been sent to the primary contact. The tenant can log in, but the dashboard stays locked until payment is completed.
+              {cognitoOnboarding
+                ? "A subscription payment link has been sent to the primary contact. Once payment is completed, the administrator's Cognito login invitation (temporary password) will be emailed automatically."
+                : "A verification email and a subscription payment link have been sent to the primary contact. The tenant can log in, but the dashboard stays locked until payment is completed."}
             </Text>
           </div>
         </div>

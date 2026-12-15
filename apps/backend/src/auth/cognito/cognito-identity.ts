@@ -7,7 +7,7 @@ import type { CognitoSettings } from './cognito-config';
 
 export type CognitoEligibility = Pick<
   CognitoSettings,
-  'pilotIds' | 'poolId' | 'managedUsersEnabled'
+  'pilotIds' | 'platformAdminEmails' | 'poolId' | 'managedUsersEnabled'
 >;
 
 export type IdentityDb = Pick<
@@ -21,7 +21,7 @@ export const clearedCredentials = {
   previousValidUntil: null,
 };
 
-const selection = {
+export const cognitoUserSelection = {
   id: true,
   cognitoSub: true,
   authMode: true,
@@ -44,7 +44,7 @@ const selection = {
   role: {
     select: { name: true, permissions: true, tenantId: true, deletedAt: true },
   },
-  tenant: { select: { status: true, deletedAt: true } },
+  tenant: { select: { id: true, name: true, status: true, deletedAt: true } },
   branches: {
     orderBy: [{ isPrimary: 'desc' }, { branchId: 'asc' }],
     select: {
@@ -54,13 +54,37 @@ const selection = {
   },
 } satisfies Prisma.UserSelect;
 
-type LinkedUser = NonNullable<Awaited<ReturnType<typeof findLinkedUser>>>;
+export type LinkedUser = Prisma.UserGetPayload<{
+  select: typeof cognitoUserSelection;
+}>;
 
-export function findLinkedUser(subject: string) {
-  return prisma.user.findUnique({
-    where: { cognitoSub: subject },
-    select: selection,
+export function findLinkedUsers(
+  subject: string,
+  db: Pick<PrismaTransactionClient, 'user'> = prisma,
+) {
+  return db.user.findMany({
+    where: { cognitoSub: subject, deletedAt: null },
+    select: cognitoUserSelection,
+    orderBy: [{ tenantId: 'asc' }, { createdAt: 'asc' }],
   });
+}
+
+export async function findLinkedUser(
+  subject: string,
+  options?: { tenantId?: string | null; requireSuperAdmin?: boolean },
+) {
+  const users = await findLinkedUsers(subject);
+  if (options?.requireSuperAdmin) {
+    return (
+      users.find((u) => u.tenantId === null && u.role.name === 'SuperAdmin') ??
+      users[0] ??
+      null
+    );
+  }
+  if (options?.tenantId !== undefined) {
+    return users.find((u) => u.tenantId === options.tenantId) ?? null;
+  }
+  return users.find((u) => u.tenantId !== null) ?? users[0] ?? null;
 }
 
 export function findSessionUser(
@@ -69,9 +93,9 @@ export function findSessionUser(
   tenantId: string | null,
   subject: string,
 ) {
-  return db.user.findUnique({
+  return db.user.findFirst({
     where: { id: userId, tenantId, cognitoSub: subject },
-    select: selection,
+    select: cognitoUserSelection,
   });
 }
 
@@ -88,14 +112,20 @@ export function resolveIdentity(
   mfaVerified = false,
 ): AuthenticatedUser {
   const provisioned = user?.cognitoProvisioning;
+  const isPlatformAdmin =
+    user?.tenantId === null &&
+    user.role.name === 'SuperAdmin' &&
+    (settings.platformAdminEmails.has(user.email.toLowerCase()) ||
+      settings.pilotIds.has(user.id));
   const eligible =
-    user?.authMode === 'Cognito'
+    isPlatformAdmin ||
+    (user?.authMode === 'Cognito'
       ? settings.managedUsersEnabled &&
         provisioned?.poolId === settings.poolId &&
         provisioned.accessRequested &&
         provisioned.email === user.email &&
         Boolean(provisioned.providerUsername && provisioned.verifiedAt)
-      : Boolean(user && settings.pilotIds.has(user.id));
+      : Boolean(user && settings.pilotIds.has(user.id)));
   if (!user || !eligible) {
     throw new UnauthorizedException('Local identity is unavailable.');
   }

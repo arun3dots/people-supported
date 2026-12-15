@@ -17,7 +17,7 @@ function buildCleanBaseEnv() {
   const cleaned = Object.fromEntries(
     Object.entries(process.env).filter(
       ([name]) =>
-        !/^(PG|POSTGRES|COGNITO_|AWS_|REDIS_|(?:AUDIT_|DIRECT_|SHADOW_)?DATABASE_URL|JWT_SECRET|ENCRYPTION_KEY|AUDIT_SIGNING_KEY|COOKIE_|LEGACY_|ENFORCE_MFA|INTERNAL_API_URL|NEXT_PUBLIC_API_URL|NEXT_DIST_DIR|SKIP_DOTENV)/i.test(
+        !/^(PG|POSTGRES|COGNITO_|AUTH_ACCESS_|NEXT_PUBLIC_AUTH_ACCESS_|AWS_|REDIS_|(?:AUDIT_|DIRECT_|SHADOW_)?DATABASE_URL|JWT_SECRET|ENCRYPTION_KEY|AUDIT_SIGNING_KEY|COOKIE_|LEGACY_|ENFORCE_MFA|INTERNAL_API_URL|NEXT_PUBLIC_API_URL|NEXT_DIST_DIR|SKIP_DOTENV)/i.test(
           name,
         ),
     ),
@@ -181,9 +181,9 @@ async function main() {
       AUDIT_DATABASE_URL: `postgresql://cognito_fixture:${pgPass}@127.0.0.1:${pgPort}/audit_fixture`,
       COGNITO_DISPOSABLE_DB: `127.0.0.1:${pgPort}`,
     };
-
     console.log("==> 3/6 Building workspace packages & applying migrations...");
     npmSync("packages/schema", dbEnv, "run", "build");
+    npmSync("packages/auth-access-sdk", dbEnv, "run", "build");
     npmSync("packages/endpoints", dbEnv, "run", "build");
     npmSync("packages/db", dbEnv, "run", "build");
     npmSync("packages/audit-db", dbEnv, "run", "db:generate");
@@ -222,7 +222,6 @@ async function main() {
       COGNITO_APP_PUBLIC_KEY_B64: appPublicKeyB64,
       COGNITO_SUPERADMIN_AUTH_ENABLED: "true",
       COGNITO_SUPERADMIN_CALLBACK_URL: `${proxy.adminOrigin}/api/auth/cognito/callback`,
-      LEGACY_AUTH_ENABLED: "true",
     };
 
     console.log("==> 5/6 Building Web & SuperAdmin Next.js apps for local proxy...");
@@ -256,7 +255,6 @@ async function main() {
       COGNITO_SUPERADMIN_SIGN_OUT_URL: `${proxy.adminOrigin}/login`,
       LEGACY_COOKIE_DOMAIN: ".cantracare.test",
       COOKIE_HOST_ONLY: "true",
-      LEGACY_AUTH_ENABLED: "true",
       COGNITO_APP_PRIVATE_KEY_B64: appPrivateKeyB64,
     };
 

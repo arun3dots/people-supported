@@ -1,5 +1,6 @@
 import { Module, Logger } from '@nestjs/common';
 import { AuditModule } from '../audit/audit.module';
+import { CognitoConfigModule } from '../auth/cognito/cognito-config';
 import { PaymentService } from './payment.service';
 import { PackagesService } from './packages.service';
 import { RazorpayProvider } from './providers/razorpay.provider';
@@ -37,7 +38,7 @@ function chooseProvider(
 }
 
 @Module({
-  imports: [AuditModule],
+  imports: [AuditModule, CognitoConfigModule],
   controllers: [
     BillingController,
     PaymentsWebhookController,

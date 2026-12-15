@@ -89,7 +89,7 @@ export default function MockPayPage() {
                 Payment Successful!
               </h2>
               <p className="text-md text-slate-500 font-medium leading-relaxed">
-                Your subscription is now active. We are setting up your supported living workspace.
+                Your subscription is now active. If this is a new workspace, check your administrator email for your login invitation and temporary password before signing in.
               </p>
             </div>
 
