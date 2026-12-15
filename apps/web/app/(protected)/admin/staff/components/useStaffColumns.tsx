@@ -1,8 +1,12 @@
 "use client";
 
 import React, { useMemo } from "react";
-import { Mail, Phone, Home, Building2 } from "lucide-react";
-import { Badge, Text } from "@repo/ui/components/ui";
+import { Loader2, Mail, MapPin, Phone, RefreshCw } from "lucide-react";
+import type {
+  ManagedAccountActionDTO,
+  ManagedAccountStatusDTO,
+} from "@repo/schema";
+import { Badge, Button, Text } from "@repo/ui/components/ui";
 import type {
   PropertyItem,
   SchemeItem,
@@ -14,6 +18,11 @@ import type {
   BadgeState,
 } from "../../../../../lib/components/shared/tableColumns";
 import {
+  buildStaffMenuActions,
+  resolveStaffQuickAction,
+  resolveStaffStatusDisplay,
+} from "./managedStaffHelpers";
+import {
   getStaffInitials,
   getStaffRoleBadgeState,
   resolveStaffLocation,
@@ -22,6 +31,13 @@ import {
 interface UseStaffColumnsProps {
   onToggleStatus: (id: string, currentStatus: boolean) => void;
   onDelete: (id: string) => void;
+  onViewProfile: (id: string) => void;
+  managedByUserId?: ReadonlyMap<string, ManagedAccountStatusDTO>;
+  onManagedAction?: (
+    userId: string,
+    action: ManagedAccountActionDTO["action"],
+  ) => void;
+  pendingActionUserId?: string | null;
   schemes?: SchemeItem[];
   properties?: PropertyItem[];
 }
@@ -33,6 +49,10 @@ export function getStaffStatusBadgeState(isActive: boolean): BadgeState {
 export function useStaffColumns({
   onToggleStatus,
   onDelete,
+  onViewProfile,
+  managedByUserId,
+  onManagedAction,
+  pendingActionUserId,
   schemes = [],
   properties = [],
 }: UseStaffColumnsProps): TableColumn<StaffMember>[] {
@@ -48,7 +68,7 @@ export function useStaffColumns({
         id: "staffMember",
         accessorKey: "fullName",
         header: "Staff Member",
-        maxWidthClassName: "max-w-60",
+        maxWidthClassName: "max-w-56",
         avatar: true,
         avatarClassName: "size-10 shrink-0 bg-surface-primary-light",
         fallbackClassName:
@@ -75,55 +95,37 @@ export function useStaffColumns({
         },
       },
       {
-        id: "scheme",
-        header: "Scheme",
+        id: "location",
+        header: "Location",
         cell: ({ row }) => {
-          const { schemeName } = resolveStaffLocation(
+          const { schemeName, propertyName } = resolveStaffLocation(
             row.original,
             schemes,
             properties,
           );
+          const primary = propertyName || schemeName;
+          const secondary = propertyName && schemeName ? schemeName : null;
           return (
-            <div className="flex items-center gap-1.5 max-w-48">
-              <Building2 className="size-3.5 text-slate-400 shrink-0" />
-              <Text
-                size="md"
-                weight={schemeName ? "medium" : "regular"}
-                className={
-                  schemeName
-                    ? "text-slate-800 truncate"
-                    : "text-slate-400 truncate"
-                }
-              >
-                {schemeName || "Unassigned"}
-              </Text>
-            </div>
-          );
-        },
-      },
-      {
-        id: "property",
-        header: "Property",
-        cell: ({ row }) => {
-          const { propertyName } = resolveStaffLocation(
-            row.original,
-            schemes,
-            properties,
-          );
-          return (
-            <div className="flex items-center gap-1.5 max-w-44">
-              <Home className="size-3.5 text-slate-400 shrink-0" />
-              <Text
-                size="md"
-                weight={propertyName ? "medium" : "regular"}
-                className={
-                  propertyName
-                    ? "text-slate-800 truncate"
-                    : "text-slate-400 truncate"
-                }
-              >
-                {propertyName || "Unassigned"}
-              </Text>
+            <div className="flex items-start gap-1.5 max-w-44">
+              <MapPin className="size-3.5 text-slate-400 shrink-0 mt-0.5" />
+              <div className="min-w-0">
+                <Text
+                  size="md"
+                  weight={primary ? "medium" : "regular"}
+                  className={
+                    primary
+                      ? "text-slate-800 truncate"
+                      : "text-slate-400 truncate"
+                  }
+                >
+                  {primary || "Unassigned"}
+                </Text>
+                {secondary && (
+                  <Text size="xs" variant="muted" className="truncate">
+                    {secondary}
+                  </Text>
+                )}
+              </div>
             </div>
           );
         },
@@ -137,21 +139,22 @@ export function useStaffColumns({
           return (
             <div className="flex flex-col gap-0.5">
               <div className="flex items-center gap-1.5">
-                <Phone className="size-3 text-slate-400 shrink-0" />
+                <Mail className="size-3 text-slate-400 shrink-0" />
                 <Text
                   size="md"
-                  weight={phone ? "medium" : "regular"}
-                  className={phone ? "text-slate-800" : "text-slate-400"}
+                  className="text-slate-700 truncate max-w-48"
                 >
-                  {phone || "No phone registered"}
-                </Text>
-              </div>
-              <div className="flex items-center gap-1.5">
-                <Mail className="size-3 text-slate-400 shrink-0" />
-                <Text size="md" variant="muted" className="truncate max-w-44">
                   {member.email || "—"}
                 </Text>
               </div>
+              {phone && (
+                <div className="flex items-center gap-1.5">
+                  <Phone className="size-3 text-slate-400 shrink-0" />
+                  <Text size="xs" variant="muted" className="truncate max-w-48">
+                    {phone}
+                  </Text>
+                </div>
+              )}
             </div>
           );
         },
@@ -163,27 +166,51 @@ export function useStaffColumns({
         enableSorting: false,
         cell: ({ row }) => {
           const member = row.original;
+          const managed = managedByUserId?.get(member.id);
+          const status = resolveStaffStatusDisplay(member, managed);
+          const legacyInteractive = !managed && member.authMode !== "Cognito";
           return (
             <div
-              className="flex items-center gap-1.5"
+              className="flex flex-col items-start gap-0.5"
               onClick={(e) => e.stopPropagation()}
             >
-              <Badge
-                variant="secondary"
-                state={getStaffStatusBadgeState(member.isActive)}
-                className="cursor-pointer px-2.5 py-0.5 shadow-none font-medium"
-                onClick={() => onToggleStatus(member.id, member.isActive)}
-              >
-                {member.isActive ? "Active" : "Inactive"}
-              </Badge>
-              {member.isOnLeave && (
+              <div className="flex items-center gap-1.5">
                 <Badge
                   variant="secondary"
-                  state="warning"
-                  className="px-2 py-0.5 shadow-none font-medium"
+                  state={status.state}
+                  className={
+                    legacyInteractive
+                      ? "cursor-pointer px-2.5 py-0.5 shadow-none font-medium"
+                      : "px-2.5 py-0.5 shadow-none font-medium"
+                  }
+                  onClick={
+                    legacyInteractive
+                      ? () => onToggleStatus(member.id, member.isActive)
+                      : undefined
+                  }
                 >
-                  On Leave
+                  {status.label}
                 </Badge>
+                {member.isOnLeave && (
+                  <Badge
+                    variant="secondary"
+                    state="warning"
+                    className="px-2 py-0.5 shadow-none font-medium"
+                  >
+                    On Leave
+                  </Badge>
+                )}
+              </div>
+              {status.errorText ? (
+                <Text size="xs" className="text-red-600 font-medium">
+                  {status.errorText}
+                </Text>
+              ) : (
+                status.sublabel && (
+                  <Text size="xs" variant="muted">
+                    {status.sublabel}
+                  </Text>
+                )
               )}
             </div>
           );
@@ -195,26 +222,59 @@ export function useStaffColumns({
         enableSorting: false,
         cell: ({ row }) => {
           const member = row.original;
+          const managed = managedByUserId?.get(member.id);
+          const quickAction = resolveStaffQuickAction(managed);
+          const isBusy = pendingActionUserId === member.id;
+          const { extra, allowDelete } = buildStaffMenuActions({
+            member,
+            managed,
+            onViewProfile,
+            onManagedAction,
+            onToggleStatus,
+          });
           return (
             <div
-              className="flex items-center justify-center gap-2"
+              className="flex items-center justify-end gap-1.5"
               onClick={(e) => e.stopPropagation()}
             >
+              {quickAction && onManagedAction && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={isBusy}
+                  onClick={() => onManagedAction(member.id, quickAction.action)}
+                  className="h-8 gap-1.5 rounded-lg border-slate-200 px-2.5 text-xs font-medium text-slate-700 hover:border-emerald-700 hover:bg-emerald-50 hover:text-emerald-800"
+                >
+                  {isBusy ? (
+                    <Loader2 className="size-3.5 animate-spin" />
+                  ) : quickAction.action === "retry" ? (
+                    <RefreshCw className="size-3.5" />
+                  ) : (
+                    <Mail className="size-3.5" />
+                  )}
+                  {quickAction.label}
+                </Button>
+              )}
               <RowActions
-                onDelete={() => onDelete(member.id)}
+                onDelete={allowDelete ? () => onDelete(member.id) : undefined}
                 deleteLabel="Remove Staff Member"
-                extra={[
-                  {
-                    label: member.isActive ? "Deactivate Account" : "Activate Account",
-                    onClick: () => onToggleStatus(member.id, member.isActive),
-                  },
-                ]}
+                extra={extra}
               />
             </div>
           );
         },
       },
     ],
-    [onToggleStatus, onDelete, schemes, properties],
+    [
+      onToggleStatus,
+      onDelete,
+      onViewProfile,
+      managedByUserId,
+      onManagedAction,
+      pendingActionUserId,
+      schemes,
+      properties,
+    ],
   );
 }

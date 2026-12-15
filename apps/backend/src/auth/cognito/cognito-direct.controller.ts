@@ -99,6 +99,10 @@ export class CognitoDirectController {
         authenticatedAt: new Date(result.identity.authenticatedAt),
         refreshToken: result.identity.refreshToken,
         mfaVerified: result.identity.mfaVerified,
+        ...(result.identity.email ? { email: result.identity.email } : {}),
+        ...(result.identity.emailVerified !== undefined
+          ? { emailVerified: result.identity.emailVerified }
+          : {}),
       },
       { app: target.app, requireSuperAdmin: target.app === 'superadmin' },
     );

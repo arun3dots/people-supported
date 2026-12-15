@@ -3,21 +3,29 @@
 import React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Building2, Home, Mail, Phone, Trash2 } from "lucide-react";
+import { Building2, Home, Mail, Phone } from "lucide-react";
+import type {
+  ManagedAccountActionDTO,
+  ManagedAccountStatusDTO,
+} from "@repo/schema";
 import {
   Avatar,
   AvatarFallback,
   AvatarImage,
   Badge,
-  Button,
   Text,
 } from "@repo/ui/components/ui";
 import { EntityCard } from "../../../../../lib/components/shared";
+import { RowActions } from "../../../../../lib/components/shared/RowActions";
 import type {
   PropertyItem,
   SchemeItem,
 } from "../../../../../lib/types/facility";
 import type { StaffMember } from "../../../../../lib/types/staff";
+import {
+  buildStaffMenuActions,
+  resolveStaffStatusDisplay,
+} from "./managedStaffHelpers";
 import {
   getStaffInitials,
   getStaffRoleBadgeState,
@@ -26,20 +34,29 @@ import {
 
 export interface StaffCardProps {
   member: StaffMember;
+  managedAccount?: ManagedAccountStatusDTO;
   schemes?: SchemeItem[];
   properties?: PropertyItem[];
   showRightDivider?: boolean;
   onToggleStatus: (id: string, currentStatus: boolean) => void;
   onDelete: (id: string) => void;
+  onManagedAction?: (
+    userId: string,
+    action: ManagedAccountActionDTO["action"],
+  ) => void;
+  onViewProfile: (id: string) => void;
 }
 
 export function StaffCard({
   member,
+  managedAccount,
   schemes = [],
   properties = [],
   showRightDivider = false,
   onToggleStatus,
   onDelete,
+  onManagedAction,
+  onViewProfile,
 }: StaffCardProps) {
   const router = useRouter();
   const initials = getStaffInitials(member.fullName);
@@ -54,6 +71,15 @@ export function StaffCard({
     member.department,
     member.contractType,
   ].filter(Boolean);
+  const status = resolveStaffStatusDisplay(member, managedAccount);
+  const legacyInteractive = !managedAccount && member.authMode !== "Cognito";
+  const { extra, allowDelete } = buildStaffMenuActions({
+    member,
+    managed: managedAccount,
+    onViewProfile,
+    onManagedAction,
+    onToggleStatus,
+  });
 
   return (
     <EntityCard
@@ -88,7 +114,9 @@ export function StaffCard({
           </Text>
         </Link>
       }
-      subtitle={subtitleParts.length > 0 ? subtitleParts.join(" · ") : member.email}
+      subtitle={
+        subtitleParts.length > 0 ? subtitleParts.join(" · ") : member.email
+      }
       headerBadge={
         <Badge
           variant="secondary"
@@ -113,31 +141,30 @@ export function StaffCard({
           icon: <Mail className="size-4 text-primary shrink-0" />,
           value: member.email || "—",
         },
-        {
-          icon: <Phone className="size-4 text-primary shrink-0" />,
-          value: phone || "No phone registered",
-        },
+        ...(phone
+          ? [
+              {
+                icon: <Phone className="size-4 text-primary shrink-0" />,
+                value: phone,
+              },
+            ]
+          : []),
       ]}
-      statusText={
-        member.isOnLeave ? "On Leave" : member.isActive ? "Active" : "Inactive"
+      statusText={member.isOnLeave ? "On Leave" : status.label}
+      statusState={member.isOnLeave ? "warning" : status.state}
+      onStatusClick={
+        legacyInteractive
+          ? () => onToggleStatus(member.id, member.isActive)
+          : undefined
       }
-      statusState={
-        member.isOnLeave ? "warning" : member.isActive ? "success" : "inactive"
-      }
-      onStatusClick={() => onToggleStatus(member.id, member.isActive)}
       actions={
-        <Button
-          variant="ghost"
-          size="icon"
-          className="size-8 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg cursor-pointer"
-          onClick={(e) => {
-            e.stopPropagation();
-            onDelete(member.id);
-          }}
-          title="Remove Staff Member"
-        >
-          <Trash2 className="size-4" />
-        </Button>
+        <div onClick={(e) => e.stopPropagation()}>
+          <RowActions
+            onDelete={allowDelete ? () => onDelete(member.id) : undefined}
+            deleteLabel="Remove Staff Member"
+            extra={extra}
+          />
+        </div>
       }
     />
   );
@@ -146,19 +173,28 @@ export function StaffCard({
 export interface StaffCardGridProps {
   staffList?: StaffMember[];
   paginatedStaff: StaffMember[];
+  managedByUserId?: ReadonlyMap<string, ManagedAccountStatusDTO>;
   schemes?: SchemeItem[];
   properties?: PropertyItem[];
   isLoading: boolean;
   onToggleStatus: (id: string, currentStatus: boolean) => void;
   onDelete: (id: string) => void;
+  onManagedAction?: (
+    userId: string,
+    action: ManagedAccountActionDTO["action"],
+  ) => void;
+  onViewProfile: (id: string) => void;
 }
 
 export function StaffCardGrid({
   paginatedStaff,
+  managedByUserId,
   schemes = [],
   properties = [],
   onToggleStatus,
   onDelete,
+  onManagedAction,
+  onViewProfile,
 }: StaffCardGridProps) {
   if (!paginatedStaff || paginatedStaff.length === 0) {
     return null;
@@ -170,6 +206,7 @@ export function StaffCardGrid({
         <StaffCard
           key={member.id}
           member={member}
+          managedAccount={managedByUserId?.get(member.id)}
           schemes={schemes}
           properties={properties}
           showRightDivider={
@@ -177,6 +214,8 @@ export function StaffCardGrid({
           }
           onToggleStatus={onToggleStatus}
           onDelete={onDelete}
+          onManagedAction={onManagedAction}
+          onViewProfile={onViewProfile}
         />
       ))}
     </div>

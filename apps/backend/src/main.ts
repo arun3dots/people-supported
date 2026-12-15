@@ -11,7 +11,6 @@ import {
   rawPrisma,
   setDecryptionFailureReporter,
 } from '@repo/db';
-import { assertJwtSecretConfigured } from './auth/jwt-secret.util';
 import { assertAuditSigningKeyConfigured } from './audit/audit-db.service';
 import { assertApiUrlConfigured } from './common/utils/api-url.util';
 import { getKmsDataKeyId } from './common/utils/aws-config.util';
@@ -53,8 +52,7 @@ async function bootstrap() {
     encryptionLogger.error(`[E-02] Field decryption failed (${reason}).`),
   );
 
-  // D-04, E-02, C-03: Fail closed at startup if cryptographic secrets/KMS keys are missing/weak
-  assertJwtSecretConfigured();
+  // E-02, C-03: Fail closed at startup if cryptographic secrets/KMS keys are missing/weak
   assertAuditSigningKeyConfigured();
   assertEncryptionKeyConfigured();
   const kmsInit = await initKmsKeyRing(rawPrisma, {

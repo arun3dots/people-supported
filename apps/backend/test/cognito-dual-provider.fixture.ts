@@ -170,6 +170,9 @@ export async function startDualClientProvider(
   let mfaMode: MfaTestMode = 'valid';
   let authTimeOffsetSeconds = 0;
   let origin = '';
+  let activeSuperAdminSub = superAdminSub;
+  let superAdminEmail: string | undefined;
+  let superAdminEmailVerified: boolean | undefined;
 
   const issue = (
     clientId: string,
@@ -190,6 +193,7 @@ export async function startDualClientProvider(
       issuer: origin,
       subject: sub,
     };
+    const isAdmin = clientId === 'admin-client';
     return {
       token_type: 'Bearer',
       refresh_token: rt,
@@ -199,6 +203,10 @@ export async function startDualClientProvider(
           nonce,
           auth_time: authTime,
           aud: clientId,
+          ...(isAdmin && superAdminEmail ? { email: superAdminEmail } : {}),
+          ...(isAdmin && superAdminEmailVerified !== undefined
+            ? { email_verified: superAdminEmailVerified }
+            : {}),
           ...claims,
         },
         opts,
@@ -222,7 +230,7 @@ export async function startDualClientProvider(
     }
     if (url.pathname === '/oauth2/authorize') {
       const clientId = url.searchParams.get('client_id') ?? '';
-      const sub = clientId === 'admin-client' ? superAdminSub : webSub;
+      const sub = clientId === 'admin-client' ? activeSuperAdminSub : webSub;
       const code = randomUUID();
       grants.set(code, {
         clientId,
@@ -283,7 +291,7 @@ export async function startDualClientProvider(
       200,
       issue(
         clientId,
-        clientId === 'admin-client' ? superAdminSub : webSub,
+        clientId === 'admin-client' ? activeSuperAdminSub : webSub,
         authTime,
         grant.mfaMode,
         false,
@@ -306,6 +314,15 @@ export async function startDualClientProvider(
     },
     setAuthTimeOffsetSeconds: (offset: number) => {
       authTimeOffsetSeconds = offset;
+    },
+    setSuperAdminIdentity: (next: {
+      sub?: string;
+      email?: string;
+      emailVerified?: boolean;
+    }) => {
+      activeSuperAdminSub = next.sub ?? superAdminSub;
+      superAdminEmail = next.email;
+      superAdminEmailVerified = next.emailVerified;
     },
     close: () => new Promise<void>((r) => server.close(() => r())),
   };

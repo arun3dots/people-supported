@@ -245,15 +245,10 @@ describeFixture(
       expect(profile.body).toMatchObject({
         permissions: { riskAssessments: { read: false } },
       });
-      const legacy = await productApi()
+      await productApi()
         .post('/api/auth/login')
         .send({ email, password })
-        .expect(201);
-      await permissionGet(findCookie(legacy, 'access_token')).expect(403);
-      await productApi()
-        .post('/api/auth/me')
-        .set('Cookie', findCookie(legacy, 'access_token'))
-        .expect(403);
+        .expect(404);
     });
 
     it('serializes concurrent refreshes and returns the current permissions', async () => {

@@ -90,14 +90,6 @@ function validateFrontendEnv(label, env, backendEnv, errors, warnings, backendPu
   } else {
     matchedKey = checkPublicKey(label, env.COGNITO_APP_PUBLIC_KEY_B64, backendPubPem, errors);
   }
-  const legacyActive = env.LEGACY_AUTH_ENABLED !== "false" || backendEnv.LEGACY_AUTH_ENABLED !== "false";
-  if (legacyActive) {
-    if (!env.JWT_SECRET || env.JWT_SECRET.length < 32) {
-      (strict ? errors : warnings).push(`${label}: JWT_SECRET must be >= 32 chars when legacy auth is enabled`);
-    } else if (backendEnv.JWT_SECRET && env.JWT_SECRET !== backendEnv.JWT_SECRET) {
-      errors.push(`${label}: JWT_SECRET does not match backend JWT_SECRET`);
-    }
-  }
   return matchedKey;
 }
 
@@ -242,8 +234,15 @@ async function main() {
 
   const managedUsers = backendEnv.COGNITO_MANAGED_USERS_ENABLED === "true";
   const pilotIds = (backendEnv.COGNITO_PILOT_USER_IDS || "").split(",").map((s) => s.trim()).filter(Boolean);
-  if ((!managedUsers && pilotIds.length === 0) || pilotIds.some((id) => !UUID_RE.test(id))) {
-    errors.push("COGNITO_PILOT_USER_IDS must contain valid UUIDs" + (managedUsers ? "" : " (or enable managed users)"));
+  if (pilotIds.some((id) => !UUID_RE.test(id))) {
+    errors.push("COGNITO_PILOT_USER_IDS must contain valid UUIDs");
+  }
+  const platformAdminEmails = (backendEnv.PLATFORM_ADMIN_EMAILS || "")
+    .split(",")
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+  if (platformAdminEmails.some((email) => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) {
+    errors.push("PLATFORM_ADMIN_EMAILS must contain valid email addresses");
   }
   if (backendEnv.COGNITO_PROVISIONING_ENABLED === "true") {
     const delegated = backendEnv.AUTH_ACCESS_PROVISIONING_DELEGATED === "true";
@@ -293,9 +292,6 @@ async function main() {
   const cors = new Set((backendEnv.CORS_ORIGINS || "").split(",").map((v) => v.trim().replace(/\/+$/, "")).filter(Boolean));
   if (webOut && !cors.has(webOut.origin)) errors.push("CORS_ORIGINS must include web origin");
   if (adminOut && !cors.has(adminOut.origin)) errors.push("CORS_ORIGINS must include superadmin origin");
-  if (!backendEnv.JWT_SECRET || backendEnv.JWT_SECRET === "secretKey" || backendEnv.JWT_SECRET.length < 32) {
-    errors.push("JWT_SECRET must be >= 32 characters and not 'secretKey'");
-  }
 
   let verifiedPubKey = backendEnv.COGNITO_APP_PUBLIC_KEY_B64
     ? checkPublicKey("env", backendEnv.COGNITO_APP_PUBLIC_KEY_B64, backendPubPem, errors)

@@ -50,6 +50,8 @@ const idClaims = standardClaims.extend({
   nonce: z.string().optional(),
   auth_time: z.number().int().positive(),
   at_hash: z.string().optional(),
+  email: z.string().email().optional(),
+  email_verified: z.boolean().optional(),
   amr: z.array(z.string()).optional(),
   acr: z.string().optional(),
 });
@@ -157,6 +159,10 @@ export class CognitoProvider {
         authenticatedAt: new Date(next.authenticatedAt),
         refreshToken: next.refreshToken,
         mfaVerified: next.mfaVerified,
+        ...(next.email ? { email: next.email } : {}),
+        ...(next.emailVerified !== undefined
+          ? { emailVerified: next.emailVerified }
+          : {}),
       };
     }
     const next = await this.tokens(
@@ -273,6 +279,10 @@ export class CognitoProvider {
         authenticatedAt: new Date(id.auth_time * 1000),
         refreshToken: tokens.refresh_token,
         mfaVerified: assurance.mfaVerified,
+        ...(id.email ? { email: id.email.trim().toLowerCase() } : {}),
+        ...(id.email_verified !== undefined
+          ? { emailVerified: id.email_verified }
+          : {}),
       };
     } catch (error) {
       if (

@@ -129,6 +129,10 @@ export class CognitoAuthorization {
         authenticatedAt: new Date(identity.authenticatedAt),
         refreshToken: identity.refreshToken,
         mfaVerified: identity.mfaVerified,
+        ...(identity.email ? { email: identity.email } : {}),
+        ...(identity.emailVerified !== undefined
+          ? { emailVerified: identity.emailVerified }
+          : {}),
       };
     }
     const where = {

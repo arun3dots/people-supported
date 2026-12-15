@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   CREATE_MANAGED_STAFF,
   GET_MANAGED_STAFF,
+  GET_STAFF,
   MANAGED_STAFF_ACTION,
 } from "@repo/endpoints";
 import {
@@ -57,12 +58,18 @@ export default function ManagedStaffAccountsPage() {
             try {
               await makeAPICall(CREATE_MANAGED_STAFF, dto);
             } finally {
-              await client.invalidateQueries({ queryKey: key });
+              await Promise.all([
+                client.invalidateQueries({ queryKey: key }),
+                client.invalidateQueries({ queryKey: [GET_STAFF] }),
+              ]);
             }
           }}
           onAction={async (userId, action) => {
             await makeAPICall(MANAGED_STAFF_ACTION, { action }, {}, { userId });
-            await client.invalidateQueries({ queryKey: key });
+            await Promise.all([
+              client.invalidateQueries({ queryKey: key }),
+              client.invalidateQueries({ queryKey: [GET_STAFF] }),
+            ]);
           }}
         />
       )}

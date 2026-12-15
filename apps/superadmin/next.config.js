@@ -10,6 +10,7 @@ function resolveBackendApiBase() {
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   distDir: process.env.NEXT_DIST_DIR || ".next",
+  allowedDevOrigins: ["127.0.0.1"],
   transpilePackages: ["@repo/ui"],
   async rewrites() {
     return [

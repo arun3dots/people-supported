@@ -21,16 +21,141 @@ import {
   signCognitoAccessToken,
 } from './cognito-credentials.util';
 
+async function ensurePlatformSuperAdmin(
+  settings: CognitoSettings,
+  identity: {
+    subject: string;
+    email?: string;
+    emailVerified?: boolean;
+  },
+): Promise<LinkedUser | null> {
+  const email = identity.email?.trim().toLowerCase();
+  if (
+    identity.emailVerified !== true ||
+    !email ||
+    !settings.platformAdminEmails.has(email)
+  ) {
+    return null;
+  }
+  const existing = await prisma.user.findFirst({
+    where: {
+      tenantId: null,
+      deletedAt: null,
+      email: { equals: email, mode: 'insensitive' },
+    },
+    select: cognitoUserSelection,
+  });
+  if (existing) {
+    if (existing.role.name !== 'SuperAdmin') {
+      return null;
+    }
+    if (existing.cognitoSub && existing.cognitoSub !== identity.subject) {
+      return null;
+    }
+    if (
+      existing.cognitoSub === identity.subject &&
+      existing.authMode === 'Cognito' &&
+      existing.emailVerified
+    ) {
+      return existing;
+    }
+    return prisma.user.update({
+      where: { id: existing.id },
+      data: {
+        cognitoSub: identity.subject,
+        authMode: 'Cognito',
+        emailVerified: true,
+        passwordHash: null,
+      },
+      select: cognitoUserSelection,
+    });
+  }
+  const role = await prisma.role.findFirst({
+    where: {
+      tenantId: null,
+      deletedAt: null,
+      name: 'SuperAdmin',
+    },
+    select: { id: true },
+  });
+  if (!role) {
+    throw new UnauthorizedException('SuperAdmin role is unavailable.');
+  }
+  return prisma.user.create({
+    data: {
+      tenantId: null,
+      roleId: role.id,
+      email,
+      fullName: email.split('@')[0] || 'Platform Admin',
+      cognitoSub: identity.subject,
+      authMode: 'Cognito',
+      isActive: true,
+      emailVerified: true,
+      mfaEnabled: true,
+    },
+    select: cognitoUserSelection,
+  });
+}
+
+async function syncPlatformSuperAdmin(
+  linked: LinkedUser,
+  settings: CognitoSettings,
+  identity: {
+    email?: string;
+    emailVerified?: boolean;
+  },
+): Promise<LinkedUser> {
+  const email = identity.email?.trim().toLowerCase();
+  if (
+    identity.emailVerified !== true ||
+    !email ||
+    !settings.platformAdminEmails.has(email)
+  ) {
+    return linked;
+  }
+  if (
+    linked.email.toLowerCase() === email &&
+    linked.authMode === 'Cognito' &&
+    linked.emailVerified
+  ) {
+    return linked;
+  }
+  const conflict = await prisma.user.findFirst({
+    where: {
+      tenantId: null,
+      id: { not: linked.id },
+      email: { equals: email, mode: 'insensitive' },
+    },
+    select: { id: true },
+  });
+  if (conflict) {
+    return linked;
+  }
+  return prisma.user.update({
+    where: { id: linked.id },
+    data: {
+      email,
+      authMode: 'Cognito',
+      emailVerified: true,
+      passwordHash: null,
+    },
+    select: cognitoUserSelection,
+  });
+}
+
 export async function resolveLoginCandidate(
   candidates: LinkedUser[],
   settings: CognitoSettings,
-  identity: { subject: string; authenticatedAt: Date; mfaVerified: boolean },
+  identity: {
+    subject: string;
+    authenticatedAt: Date;
+    mfaVerified: boolean;
+    email?: string;
+    emailVerified?: boolean;
+  },
   options: { app: CognitoAppKey; requireSuperAdmin?: boolean },
   access?: AccessClient,
 ): Promise<{ linked: LinkedUser; user: AuthenticatedUser }> {
-  if (candidates.length === 0) {
-    resolveIdentity(null, settings, undefined, identity.mfaVerified);
-  }
   await assertNotGloballyRevoked(
     prisma,
     settings.issuer,
@@ -38,10 +163,18 @@ export async function resolveLoginCandidate(
     identity.authenticatedAt,
   );
   if (options.requireSuperAdmin || options.app === 'superadmin') {
-    const linked =
-      candidates.find(
-        (c) => c.tenantId === null && c.role.name === 'SuperAdmin',
-      ) ?? candidates[0];
+    let linked: LinkedUser | null | undefined = candidates.find(
+      (c) => c.tenantId === null && c.role.name === 'SuperAdmin',
+    );
+    if (linked) {
+      linked = await syncPlatformSuperAdmin(linked, settings, identity);
+    } else {
+      linked = await ensurePlatformSuperAdmin(settings, identity);
+    }
+    linked ??= candidates[0];
+    if (!linked) {
+      resolveIdentity(null, settings, undefined, identity.mfaVerified);
+    }
     const user = resolveIdentity(
       linked,
       settings,
@@ -52,6 +185,9 @@ export async function resolveLoginCandidate(
       throw new ForbiddenException('SuperAdmin access required.');
     }
     return { linked, user };
+  }
+  if (candidates.length === 0) {
+    resolveIdentity(null, settings, undefined, identity.mfaVerified);
   }
 
   const orgCandidates = candidates.filter((c) => c.tenantId !== null);
