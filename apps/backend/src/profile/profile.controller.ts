@@ -141,9 +141,7 @@ export class ProfileController {
   })
   @ApiResponse({ status: 200, description: 'Full compliance data' })
   async getMyCompliance(@Req() req: AuthenticatedRequest) {
-    // tenant scope is enforced on the profile read; compliance is keyed by the
-    // same userId from the JWT, so a user only ever sees their own records.
-    this.getTenantId(req);
-    return this.complianceService.getFullCompliance(req.user.userId);
+    const tenantId = this.getTenantId(req);
+    return this.complianceService.getFullCompliance(req.user.userId, tenantId);
   }
 }

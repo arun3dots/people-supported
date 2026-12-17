@@ -33,6 +33,8 @@ import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { ZodValidationPipe } from '../common/pipes/zod.pipe';
 import { FileValidationPipe } from '../common/pipes/file-validation.pipe';
 import { AuditService } from '../audit/audit.service';
+import { assertTenantS3Key } from '../common/utils/s3-key-scope.util';
+import { getS3BucketName } from '../common/utils/aws-config.util';
 
 @Controller('documents')
 @UseGuards(JwtAuthGuard, RolesGuard)
@@ -223,7 +225,12 @@ export class DocumentsController {
       throw new NotFoundException('Document not found');
     }
 
-    const stream = this.residentsService.getDocumentStream(document.fileUrl);
+    const safeFileKey = assertTenantS3Key(
+      document.fileUrl,
+      tenantId,
+      getS3BucketName(),
+    );
+    const stream = this.residentsService.getDocumentStream(safeFileKey);
 
     res.set({
       'Content-Type': document.fileType || 'application/pdf',
@@ -262,7 +269,12 @@ export class DocumentsController {
       throw new NotFoundException('Document not found');
     }
 
-    const stream = this.residentsService.getDocumentStream(document.fileUrl);
+    const safeFileKey = assertTenantS3Key(
+      document.fileUrl,
+      tenantId,
+      getS3BucketName(),
+    );
+    const stream = this.residentsService.getDocumentStream(safeFileKey);
 
     res.set({
       'Content-Type': document.fileType,
@@ -297,15 +309,7 @@ export class DocumentsController {
       throw new BadRequestException('Path query parameter is required');
     }
     const tenantId = this.getTenantId(req);
-    const cleanPath = decodeURIComponent(rawPath).replace(/^\/+/, '');
-
-    // Strict tenant isolation: verify path starts with tenant identifier
-    if (
-      !cleanPath.startsWith(`tenant-${tenantId}/`) &&
-      !cleanPath.startsWith(`tenants/${tenantId}/`)
-    ) {
-      throw new ForbiddenException('Access to this resource is forbidden');
-    }
+    const cleanPath = assertTenantS3Key(rawPath, tenantId, getS3BucketName());
 
     const meta = await this.residentsService.getObjectMetadata(cleanPath);
     if (!meta.exists) {

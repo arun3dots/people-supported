@@ -52,3 +52,39 @@ describe('RolesService.findAll', () => {
     expect(result.map((role) => role.name)).toEqual(['Manager', 'Carer']);
   });
 });
+
+describe('RolesService.update (AUTHZ-03)', () => {
+  const auditService = {
+    emit: jest.fn(),
+    emitSystem: jest.fn(),
+  };
+  const service = new RolesService(auditService as never);
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  it('rejects renaming a custom role to SuperAdmin or Admin', async () => {
+    (prisma.role.findFirst as jest.Mock).mockResolvedValue({
+      id: 'custom-1',
+      name: 'Senior Carer',
+      isSystem: false,
+      tenantId: 'tenant-1',
+      permissions: {},
+    });
+
+    await expect(
+      service.update('custom-1', { name: 'SuperAdmin' }, 'actor-1', 'tenant-1'),
+    ).rejects.toThrow(/reserved system role/i);
+
+    await expect(
+      service.update('custom-1', { name: 'Super Admin' }, 'actor-1', 'tenant-1'),
+    ).rejects.toThrow(/reserved system role/i);
+
+    await expect(
+      service.update('custom-1', { name: 'Admin' }, 'actor-1', 'tenant-1'),
+    ).rejects.toThrow(/reserved system role/i);
+
+    expect(prisma.role.update).not.toHaveBeenCalled();
+  });
+});

@@ -36,6 +36,7 @@ import { S3StorageService } from '../storage/s3.service';
 import type { ActorContext } from '../common/interfaces/actor.interface';
 import { PasswordGeneratorService } from '../common/services/password-generator.service';
 import { getStaffOnLeaveIds } from './staff-leave.util';
+import { stripSensitiveUserFields } from './staff-sanitizer.util';
 
 /**
  * A staff record flattened for the frontend: the `UserProfile` contact fields
@@ -86,7 +87,8 @@ export class StaffService {
       | null
       | undefined;
     const quals = (profile?.qualifications as Record<string, any>) || {};
-    const { profile: _p, dbsCheck: _dbs, niNumber, ...rest } = user;
+    const { profile: _p, dbsCheck: _dbs, niNumber, ...rawRest } = user;
+    const rest = stripSensitiveUserFields(rawRest);
 
     return {
       ...rest,
@@ -172,6 +174,7 @@ export class StaffService {
         'Cannot assign the Resident role to a staff member',
       );
     }
+    await this.assertAdminGrantAllowed(targetRole.name, creatorId, tenantId);
 
     const tempPassword = this.passwordGeneratorService.generate();
     const passwordHash = await bcrypt.hash(tempPassword, 10);
@@ -255,6 +258,10 @@ export class StaffService {
       this.logger.error('Error sending staff welcome email:', mailError);
     }
 
+    const safeUser = stripSensitiveUserFields(
+      user as unknown as Record<string, unknown>,
+    ) as unknown as User;
+
     // 3. Log to CQC Audit DB (fire-and-forget, outside transaction)
     void this.auditService.emit({
       categoryType: 'STAFF_ACTIVITY',
@@ -263,10 +270,10 @@ export class StaffService {
       entityId: user.id,
       tenantId,
       userId: creatorId,
-      newValue: toJsonValue(user) as Record<string, unknown>,
+      newValue: toJsonValue(safeUser) as Record<string, unknown>,
     });
 
-    return user;
+    return safeUser;
   }
 
   async findAll(
@@ -496,11 +503,35 @@ export class StaffService {
           'SuperAdmin role cannot be assigned to tenant staff',
         );
       }
+      if (targetRole.name.toLowerCase() === 'resident') {
+        throw new BadRequestException(
+          'Cannot assign the Resident role to a staff member',
+        );
+      }
       if (updateStaffDto.roleId !== staff.roleId) {
-        await this.assertManagedRolloutAdminGrant(
+        if (id === updaterId) {
+          throw new ForbiddenException('You cannot change your own role');
+        }
+        const existingRoleName = (
+          staff as User & { role?: { name?: string } }
+        ).role?.name;
+        await this.assertAdminGrantAllowed(
           targetRole.name,
           updaterId,
           tenantId,
+          existingRoleName,
+        );
+      }
+    } else {
+      const existingRoleName = (
+        staff as User & { role?: { name?: string } }
+      ).role?.name;
+      if (existingRoleName?.toLowerCase() === 'admin' && id !== updaterId) {
+        await this.assertAdminGrantAllowed(
+          existingRoleName,
+          updaterId,
+          tenantId,
+          existingRoleName,
         );
       }
     }
@@ -573,6 +604,13 @@ export class StaffService {
       },
     });
 
+    const safeOldStaff = stripSensitiveUserFields(
+      staff as unknown as Record<string, unknown>,
+    );
+    const safeUpdatedStaff = stripSensitiveUserFields(
+      updatedStaff as unknown as Record<string, unknown>,
+    ) as unknown as User;
+
     void this.auditService.emit({
       categoryType: 'STAFF_ACTIVITY',
       actionType: 'UPDATE',
@@ -580,14 +618,14 @@ export class StaffService {
       entityId: id,
       tenantId,
       userId: updaterId,
-      oldValue: toJsonValue(staff) as Record<string, unknown>,
-      newValue: toJsonValue(updatedStaff) as Record<string, unknown>,
+      oldValue: toJsonValue(safeOldStaff) as Record<string, unknown>,
+      newValue: toJsonValue(safeUpdatedStaff) as Record<string, unknown>,
     });
 
     if (!updatedStaff.isActive) {
       await prisma.refreshToken.deleteMany({ where: { userId: id } });
     }
-    return updatedStaff;
+    return safeUpdatedStaff;
   }
 
   async updateRole(
@@ -616,11 +654,23 @@ export class StaffService {
         'SuperAdmin role cannot be assigned to tenant staff',
       );
     }
+    if (targetRole.name.toLowerCase() === 'resident') {
+      throw new BadRequestException(
+        'Cannot assign the Resident role to a staff member',
+      );
+    }
     if (updateRoleDto.roleId !== staff.roleId) {
-      await this.assertManagedRolloutAdminGrant(
+      if (id === updaterId) {
+        throw new ForbiddenException('You cannot change your own role');
+      }
+      const existingRoleName = (
+        staff as User & { role?: { name?: string } }
+      ).role?.name;
+      await this.assertAdminGrantAllowed(
         targetRole.name,
         updaterId,
         tenantId,
+        existingRoleName,
       );
     }
 
@@ -654,19 +704,22 @@ export class StaffService {
     if (!updatedStaff.isActive) {
       await prisma.refreshToken?.deleteMany?.({ where: { userId: id } });
     }
-    return updatedStaff;
+    return stripSensitiveUserFields(
+      updatedStaff as unknown as Record<string, unknown>,
+    ) as unknown as User;
   }
 
-  private async assertManagedRolloutAdminGrant(
-    roleName: string,
+  private async assertAdminGrantAllowed(
+    targetRoleName: string,
     actorId: string,
     tenantId: string,
-  ) {
-    if (
-      process.env.COGNITO_PROVISIONING_ENABLED !== 'true' ||
-      roleName !== 'Admin'
-    )
-      return;
+    existingRoleName?: string,
+  ): Promise<void> {
+    const involvesAdmin =
+      targetRoleName.trim().toLowerCase() === 'admin' ||
+      existingRoleName?.trim().toLowerCase() === 'admin';
+    if (!involvesAdmin) return;
+
     const admin = await prisma.user.findFirst({
       where: {
         id: actorId,
@@ -674,7 +727,7 @@ export class StaffService {
         isActive: true,
         deletedAt: null,
         role: {
-          name: 'Admin',
+          name: { in: ['Admin', 'SuperAdmin'] },
           isSystem: true,
           tenantId: null,
           deletedAt: null,
@@ -682,10 +735,11 @@ export class StaffService {
       },
       select: { id: true },
     });
-    if (!admin)
+    if (!admin) {
       throw new ForbiddenException(
-        'Only an existing tenant administrator can grant administrator access.',
+        'Only an existing tenant administrator can grant or modify administrator access.',
       );
+    }
   }
 
   async updateStatus(
@@ -726,7 +780,9 @@ export class StaffService {
     if (!updatedStaff.isActive) {
       await prisma.refreshToken?.deleteMany?.({ where: { userId: id } });
     }
-    return updatedStaff;
+    return stripSensitiveUserFields(
+      updatedStaff as unknown as Record<string, unknown>,
+    ) as unknown as User;
   }
 
   async delete(id: string, deleterId: string, tenantId: string): Promise<void> {
@@ -812,7 +868,9 @@ export class StaffService {
       newValue: toJsonValue(assignments) as Record<string, unknown>,
     });
 
-    return updatedUser;
+    return stripSensitiveUserFields(
+      updatedUser as unknown as Record<string, unknown>,
+    ) as unknown as User;
   }
 
   async reassignStaff(
