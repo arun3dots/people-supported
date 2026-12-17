@@ -10,6 +10,7 @@ import { AuditDbService } from '../src/audit/audit-db.service';
 import { AuditService } from '../src/audit/audit.service';
 import { AuthModule } from '../src/auth/auth.module';
 import {
+  CognitoConfig,
   loadCognitoConfig,
   resolveAppForRequest,
 } from '../src/auth/cognito/cognito-config';
@@ -63,7 +64,6 @@ describeFixture(
         COGNITO_SUPERADMIN_SIGN_OUT_URL: `${adminOrigin}/login`,
         COOKIE_HOST_ONLY: 'true',
         ENFORCE_MFA: 'true',
-        LEGACY_AUTH_ENABLED: 'true',
         COGNITO_APP_PRIVATE_KEY_B64: Buffer.from(
           appKeys.privateKey.export({ format: 'pem', type: 'pkcs8' }),
         ).toString('base64'),
@@ -93,7 +93,6 @@ describeFixture(
     });
 
     afterAll(async () => {
-      process.env.LEGACY_AUTH_ENABLED = 'true';
       await prisma.cognitoSession.deleteMany({
         where: { userId: { in: [adminUserId, superAdminId] } },
       });
@@ -272,7 +271,11 @@ describeFixture(
           email: 'sec-admin@example.invalid',
           mfaVerified: true,
         },
-        { secret: process.env.JWT_SECRET, algorithm: 'HS256', expiresIn: 300 },
+        {
+          secret: '0123456789abcdef0123456789abcdef',
+          algorithm: 'HS256',
+          expiresIn: 300,
+        },
       )}`;
 
       await request(app.getHttpServer())
@@ -283,31 +286,168 @@ describeFixture(
         .post('/api/auth/me')
         .set('Cookie', [validRs256, forgedRs256])
         .expect(201);
-
-      const me = await request(app.getHttpServer())
+      await request(app.getHttpServer())
         .post('/api/auth/me')
         .set('Cookie', [validLegacyHs256])
-        .expect(201);
-      expect(me.body.mfaVerified).toBe(false);
-      expect(me.body.mfaSetupRequired).toBe(true);
+        .expect(401);
 
+      await request(app.getHttpServer())
+        .post('/api/auth/login')
+        .send({ email: 'sec-admin@example.invalid', password: 'x' })
+        .expect(404);
       await request(app.getHttpServer())
         .post('/api/auth/mfa/generate')
-        .set('Origin', 'https://evil.example')
-        .set('Cookie', [validLegacyHs256])
-        .expect(403);
-      await request(app.getHttpServer())
-        .post('/api/auth/refresh')
-        .set('Sec-Fetch-Site', 'cross-site')
-        .set('Cookie', ['refresh_token=legacy.rt.1'])
-        .expect(403);
-
-      process.env.LEGACY_AUTH_ENABLED = 'false';
+        .set('Cookie', [validRs256])
+        .expect(404);
       await request(app.getHttpServer())
         .post('/api/auth/refresh')
         .set('Origin', webOrigin)
         .set('Cookie', ['refresh_token=legacy.rt.1'])
         .expect(401);
+    });
+
+    it('auto-provisions Platform SuperAdmin from PLATFORM_ADMIN_EMAILS without COGNITO_PILOT_USER_IDS and rejects unverified emails', async () => {
+      const settings = app.get(CognitoConfig).require();
+      const autoSub = randomUUID();
+      const autoEmail = `platform-admin-${randomUUID().slice(0, 8)}@example.invalid`;
+      const unverifiedSub = randomUUID();
+      settings.platformAdminEmails.add(autoEmail);
+      try {
+        provider.setSuperAdminIdentity({
+          sub: unverifiedSub,
+          email: autoEmail,
+          emailVerified: false,
+        });
+        const unverifiedRes = await signInViaMockProvider(
+          app,
+          'admin.cantracare.test',
+          '/api/auth/cognito/start?app=superadmin',
+        );
+        expect(unverifiedRes.headers.location).toBe(
+          `${adminOrigin}/login?cognito=failed`,
+        );
+
+        provider.setSuperAdminIdentity({
+          sub: unverifiedSub,
+          email: 'not-allowlisted@example.invalid',
+          emailVerified: true,
+        });
+        const unlistedRes = await signInViaMockProvider(
+          app,
+          'admin.cantracare.test',
+          '/api/auth/cognito/start?app=superadmin',
+        );
+        expect(unlistedRes.headers.location).toBe(
+          `${adminOrigin}/login?cognito=failed`,
+        );
+
+        provider.setSuperAdminIdentity({
+          sub: autoSub,
+          email: autoEmail,
+          emailVerified: true,
+        });
+        const okRes = await signInViaMockProvider(
+          app,
+          'admin.cantracare.test',
+          '/api/auth/cognito/start?app=superadmin',
+        );
+        expect(okRes.headers.location).toBe(
+          `${adminOrigin}/login?cognito=complete`,
+        );
+        const me = await request(app.getHttpServer())
+          .post('/api/auth/me')
+          .set('Cookie', pickCookie(okRes, 'access_token'))
+          .expect(201);
+        expect(me.body).toMatchObject({
+          email: autoEmail,
+          roleName: 'SuperAdmin',
+          mfaVerified: true,
+        });
+        expect(me.body.tenantId ?? null).toBeNull();
+        const provisioned = await prisma.user.findFirst({
+          where: { cognitoSub: autoSub, tenantId: null },
+        });
+        expect(provisioned?.authMode).toBe('Cognito');
+
+        // 4. Re-sync existing Legacy SuperAdmin linked to cognitoSub (old email) to verified PLATFORM_ADMIN_EMAILS
+        const legacySub = randomUUID();
+        const oldEmail = `old-sa-${randomUUID().slice(0, 8)}@example.invalid`;
+        const syncedEmail = `synced-sa-${randomUUID().slice(0, 8)}@example.invalid`;
+        settings.platformAdminEmails.add(syncedEmail);
+        try {
+          const legacySa = await prisma.user.create({
+            data: {
+              tenantId: null,
+              roleId: superAdminRoleId,
+              email: oldEmail,
+              fullName: 'Old SuperAdmin',
+              cognitoSub: legacySub,
+              authMode: 'Legacy',
+              emailVerified: true,
+              isActive: true,
+            },
+          });
+          provider.setSuperAdminIdentity({
+            sub: legacySub,
+            email: syncedEmail,
+            emailVerified: true,
+          });
+          const syncedRes = await signInViaMockProvider(
+            app,
+            'admin.cantracare.test',
+            '/api/auth/cognito/start?app=superadmin',
+          );
+          expect(syncedRes.headers.location).toBe(
+            `${adminOrigin}/login?cognito=complete`,
+          );
+          const syncedMe = await request(app.getHttpServer())
+            .post('/api/auth/me')
+            .set('Cookie', pickCookie(syncedRes, 'access_token'))
+            .expect(201);
+          expect(syncedMe.body).toMatchObject({
+            userId: legacySa.id,
+            email: syncedEmail,
+            roleName: 'SuperAdmin',
+            mfaVerified: true,
+          });
+          const updatedSa = await prisma.user.findUnique({
+            where: { id: legacySa.id },
+          });
+          expect(updatedSa?.email).toBe(syncedEmail);
+          expect(updatedSa?.authMode).toBe('Cognito');
+        } finally {
+          settings.platformAdminEmails.delete(syncedEmail);
+          const syncedUsers = await prisma.user.findMany({
+            where: { cognitoSub: legacySub, tenantId: null },
+            select: { id: true },
+          });
+          const syncedIds = syncedUsers.map((u) => u.id);
+          if (syncedIds.length > 0) {
+            await prisma.cognitoSession.deleteMany({
+              where: { userId: { in: syncedIds } },
+            });
+            await prisma.user.deleteMany({
+              where: { id: { in: syncedIds } },
+            });
+          }
+        }
+      } finally {
+        settings.platformAdminEmails.delete(autoEmail);
+        provider.setSuperAdminIdentity({});
+        const created = await prisma.user.findMany({
+          where: { email: autoEmail, tenantId: null },
+          select: { id: true },
+        });
+        const createdIds = created.map((u) => u.id);
+        if (createdIds.length > 0) {
+          await prisma.cognitoSession.deleteMany({
+            where: { userId: { in: createdIds } },
+          });
+          await prisma.user.deleteMany({
+            where: { id: { in: createdIds } },
+          });
+        }
+      }
     });
   },
 );

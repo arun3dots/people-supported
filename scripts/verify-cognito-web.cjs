@@ -222,7 +222,6 @@ async function main() {
       COGNITO_APP_PUBLIC_KEY_B64: appPublicKeyB64,
       COGNITO_SUPERADMIN_AUTH_ENABLED: "true",
       COGNITO_SUPERADMIN_CALLBACK_URL: `${proxy.adminOrigin}/api/auth/cognito/callback`,
-      LEGACY_AUTH_ENABLED: "true",
     };
 
     console.log("==> 5/6 Building Web & SuperAdmin Next.js apps for local proxy...");
@@ -256,7 +255,6 @@ async function main() {
       COGNITO_SUPERADMIN_SIGN_OUT_URL: `${proxy.adminOrigin}/login`,
       LEGACY_COOKIE_DOMAIN: ".cantracare.test",
       COOKIE_HOST_ONLY: "true",
-      LEGACY_AUTH_ENABLED: "true",
       COGNITO_APP_PRIVATE_KEY_B64: appPrivateKeyB64,
     };
 

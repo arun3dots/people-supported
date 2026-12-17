@@ -291,6 +291,8 @@ export async function startDelegatedAccessEnv(options: {
     { [productKey]: options.token, [secondProduct]: secondToken },
     {
       COGNITO_AUTH_ENABLED: 'true',
+      COGNITO_DIRECT_LOGIN_ENABLED:
+        process.env.COGNITO_DIRECT_LOGIN_ENABLED ?? 'false',
       COGNITO_MFA_POLICY: 'required',
       COGNITO_MANAGED_LOGIN_URL: options.providerOrigin,
       COGNITO_TEST_ISSUER: options.providerOrigin,

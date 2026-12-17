@@ -157,22 +157,38 @@ export function loadCognitoConfig(env: NodeJS.ProcessEnv) {
     }
   }
 
-  const pilotIds =
-    managedUsers === 'true' && !env.COGNITO_PILOT_USER_IDS
-      ? []
-      : readCognitoSetting(
-          env,
-          'COGNITO_PILOT_USER_IDS',
-          /^[a-fA-F\d, -]{1,4096}$/,
-        )
-          .split(',')
-          .map((id) => id.trim());
+  const rawPilotIds = env.COGNITO_PILOT_USER_IDS?.trim();
+  const pilotIds = rawPilotIds
+    ? readCognitoSetting(
+        env,
+        'COGNITO_PILOT_USER_IDS',
+        /^[a-fA-F\d, -]{1,4096}$/,
+      )
+        .split(',')
+        .map((id) => id.trim())
+        .filter(Boolean)
+    : [];
   if (
     pilotIds.some(
       (id) => !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id),
     )
   ) {
     throw new Error('Invalid COGNITO_PILOT_USER_IDS.');
+  }
+
+  const rawPlatformEmails = env.PLATFORM_ADMIN_EMAILS?.trim();
+  const platformAdminEmails = rawPlatformEmails
+    ? rawPlatformEmails
+        .split(',')
+        .map((email) => email.trim().toLowerCase())
+        .filter(Boolean)
+    : [];
+  if (
+    platformAdminEmails.some(
+      (email) => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email),
+    )
+  ) {
+    throw new Error('Invalid PLATFORM_ADMIN_EMAILS.');
   }
 
   const rawKey = readCognitoSetting(
@@ -210,6 +226,7 @@ export function loadCognitoConfig(env: NodeJS.ProcessEnv) {
       clientId,
       clientSecret,
       pilotIds: new Set(pilotIds),
+      platformAdminEmails: new Set(platformAdminEmails),
       privateKey: key.export({ type: 'pkcs8', format: 'pem' }).toString(),
       publicKey: createPublicKey(key)
         .export({ type: 'spki', format: 'pem' })

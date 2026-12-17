@@ -70,17 +70,14 @@ async function main() {
     COGNITO_SUPERADMIN_CALLBACK_URL: "https://admin-demo.cantracare.com/api/auth/cognito/callback",
     COGNITO_SUPERADMIN_SIGN_OUT_URL: "https://admin-demo.cantracare.com/login",
     COGNITO_ALLOWED_SIGN_OUT_URLS: "https://demo.cantracare.com/login,https://admin-demo.cantracare.com/login",
-    COGNITO_PILOT_USER_IDS: "11111111-1111-4111-8111-111111111111",
+    PLATFORM_ADMIN_EMAILS: "3dotstechlab@gmail.com",
     COGNITO_APP_PRIVATE_KEY_B64: privB64,
-    JWT_SECRET: jwtSecret,
   };
   const baseWeb = {
     NEXT_PUBLIC_API_URL: "/api",
     INTERNAL_API_URL: "http://127.0.0.1:4400/api",
     COGNITO_AUTH_ENABLED: "true",
-    LEGACY_AUTH_ENABLED: "true",
     COGNITO_APP_PUBLIC_KEY_B64: pubB64,
-    JWT_SECRET: jwtSecret,
   };
   const baseAdmin = {
     ...baseWeb,
@@ -126,6 +123,7 @@ async function main() {
       ["api-demo callback", { COGNITO_CALLBACK_URL: "https://api-demo.cantracare.com/api/auth/cognito/callback" }, {}],
       ["host-only off", { COOKIE_HOST_ONLY: "false" }, {}],
       ["amr mfa disabled", { COGNITO_REQUIRE_AMR_MFA: "false" }, {}],
+      ["invalid platform admin email", { PLATFORM_ADMIN_EMAILS: "not-an-email" }, {}],
       ["mismatched pubkey", {}, { COGNITO_APP_PUBLIC_KEY_B64: badPubB64 }],
       ["cross-origin next api", {}, { NEXT_PUBLIC_API_URL: "https://api-demo.cantracare.com/api" }],
     ];

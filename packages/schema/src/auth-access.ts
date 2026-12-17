@@ -256,6 +256,8 @@ export const accessOAuthIdentitySchema = z
     authenticatedAt: z.string().datetime(),
     refreshToken: z.string().min(1).max(8192),
     mfaVerified: z.literal(true),
+    email: z.string().email().optional(),
+    emailVerified: z.boolean().optional(),
   })
   .strict();
 

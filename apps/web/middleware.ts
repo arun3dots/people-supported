@@ -39,7 +39,6 @@ export async function middleware(req: NextRequest) {
   if (isPublicWebRoute(pathname)) {
     const isAuthEntry =
       pathname === "/login" ||
-      pathname === "/login/mfa" ||
       pathname === "/signup" ||
       pathname === "/get-started";
     const keepOnLoginPage =
@@ -78,24 +77,12 @@ export async function middleware(req: NextRequest) {
   }
 
   const live = await verifyLiveSession(verified.token);
-  if (!live.ok) {
-    if (live.code === "MFA_REQUIRED") {
-      return NextResponse.redirect(new URL("/login/mfa", req.url));
-    }
-    if (live.code === "MFA_SETUP_REQUIRED") {
-      return NextResponse.redirect(new URL("/login/mfa?setup=1", req.url));
-    }
-    return loginRedirect(req, "session_expired", true);
-  }
-
-  if (live.user.mfaSetupRequired === true) {
-    return NextResponse.redirect(new URL("/login/mfa?setup=1", req.url));
-  }
   if (
+    !live.ok ||
     live.user.mfaVerified !== true ||
     verified.payload.mfaVerified !== true
   ) {
-    return NextResponse.redirect(new URL("/login/mfa", req.url));
+    return loginRedirect(req, "session_expired", true);
   }
 
   const role = live.user.roleName?.toUpperCase();

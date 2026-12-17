@@ -13,6 +13,8 @@ export type StaffMember = {
   };
   isActive: boolean;
   isOnLeave?: boolean;
+  authMode?: "Cognito" | "Legacy";
+  emailVerified?: boolean;
   phoneNumber?: string;
   dob?: string;
   niNumber?: string;

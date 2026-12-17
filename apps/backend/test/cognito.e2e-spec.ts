@@ -156,20 +156,12 @@ describeFixture(
       };
     }
 
-    it('defaults off, rejects partial configuration and leaves legacy password login working', async () => {
+    it('defaults off, rejects partial configuration and removes legacy password login', async () => {
       expect(loadCognitoConfig({})).toBeNull();
       expect(() => loadCognitoConfig({ COGNITO_AUTH_ENABLED: 'true' })).toThrow(
         'Invalid COGNITO_MFA_POLICY',
       );
-      const result = await api()
-        .post(`${API}/login`)
-        .send({ email, password })
-        .expect(201);
-      expect(result.body).toMatchObject({
-        success: true,
-        user: { id: userId },
-      });
-      await me(cookie(result, 'access_token')).expect(201);
+      await api().post(`${API}/login`).send({ email, password }).expect(404);
     });
 
     it('completes PKCE, encrypts the refresh credentials and rejects callback replay', async () => {
@@ -194,7 +186,8 @@ describeFixture(
         activeBranchId: primaryBranchId,
         mfaVerified: true,
       });
-      await api().post(`${API}/mfa/generate`).set('Cookie', access).expect(403);
+      await api().post(`${API}/mfa/generate`).set('Cookie', access).expect(404);
+      await api().post(`${API}/login`).send({ email, password }).expect(404);
       expect((await complete(attempt)).headers.location).toBe(
         `${webOrigin}/login?cognito=failed`,
       );

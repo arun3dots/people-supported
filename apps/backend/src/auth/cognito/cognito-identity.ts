@@ -7,7 +7,7 @@ import type { CognitoSettings } from './cognito-config';
 
 export type CognitoEligibility = Pick<
   CognitoSettings,
-  'pilotIds' | 'poolId' | 'managedUsersEnabled'
+  'pilotIds' | 'platformAdminEmails' | 'poolId' | 'managedUsersEnabled'
 >;
 
 export type IdentityDb = Pick<
@@ -112,14 +112,20 @@ export function resolveIdentity(
   mfaVerified = false,
 ): AuthenticatedUser {
   const provisioned = user?.cognitoProvisioning;
+  const isPlatformAdmin =
+    user?.tenantId === null &&
+    user.role.name === 'SuperAdmin' &&
+    (settings.platformAdminEmails.has(user.email.toLowerCase()) ||
+      settings.pilotIds.has(user.id));
   const eligible =
-    user?.authMode === 'Cognito'
+    isPlatformAdmin ||
+    (user?.authMode === 'Cognito'
       ? settings.managedUsersEnabled &&
         provisioned?.poolId === settings.poolId &&
         provisioned.accessRequested &&
         provisioned.email === user.email &&
         Boolean(provisioned.providerUsername && provisioned.verifiedAt)
-      : Boolean(user && settings.pilotIds.has(user.id));
+      : Boolean(user && settings.pilotIds.has(user.id)));
   if (!user || !eligible) {
     throw new UnauthorizedException('Local identity is unavailable.');
   }
