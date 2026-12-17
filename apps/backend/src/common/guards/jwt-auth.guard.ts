@@ -8,6 +8,11 @@ import {
 } from '@nestjs/common';
 import { AuthGuard } from '@nestjs/passport';
 import { prisma } from '@repo/db';
+import {
+  EMPTY_ROLE_PERMISSIONS,
+  rolePermissionsSchema,
+  type RolePermissions,
+} from '@repo/schema';
 import { AuthenticatedUser } from '../interfaces/request.interface';
 import type { Request } from 'express';
 import { cognitoRequestSession } from '../../auth/cognito/cognito-jwt.strategy';
@@ -32,6 +37,11 @@ const ALLOWED_PRE_MFA_ROUTES = [
 
 const PRIVILEGED_MFA_ROLES = ['SuperAdmin', 'Admin', 'Manager'];
 
+function coercePermissions(raw: unknown): RolePermissions {
+  const parsed = rolePermissionsSchema.safeParse(raw);
+  return parsed.success ? parsed.data : EMPTY_ROLE_PERMISSIONS;
+}
+
 @Injectable()
 export class JwtAuthGuard extends AuthGuard(['cognito-session', 'jwt']) {
   @Optional()
@@ -48,12 +58,6 @@ export class JwtAuthGuard extends AuthGuard(['cognito-session', 'jwt']) {
 
     const url: string = request.url ?? '';
     if (cognitoRequestSession(request as Request)) return true;
-    if (
-      url.split('?')[0] !== '/api/auth/logout' &&
-      (await this.access?.isEnrolled(user.tenantId))
-    ) {
-      throw new ForbiddenException('Sign in with Cognito for this tenant.');
-    }
 
     const dbUser = await prisma.user.findUnique({
       where: { id: user.userId },
@@ -63,6 +67,14 @@ export class JwtAuthGuard extends AuthGuard(['cognito-session', 'jwt']) {
         deletedAt: true,
         emailVerified: true,
         mfaEnabled: true,
+        tenantId: true,
+        role: {
+          select: {
+            name: true,
+            permissions: true,
+            deletedAt: true,
+          },
+        },
         tenant: {
           select: {
             enforceMfaForAllStaff: true,
@@ -79,6 +91,22 @@ export class JwtAuthGuard extends AuthGuard(['cognito-session', 'jwt']) {
       dbUser.deletedAt !== null
     ) {
       throw new UnauthorizedException('User account is inactive or revoked');
+    }
+
+    // vuln-0024: Never trust role/tenant/permissions claims from a JWT —
+    // re-derive them from the live database record on every request.
+    if (!dbUser.role || dbUser.role.deletedAt !== null) {
+      throw new UnauthorizedException('User role is unavailable');
+    }
+    user.tenantId = dbUser.tenantId ?? undefined;
+    user.roleName = dbUser.role.name;
+    user.permissions = coercePermissions(dbUser.role.permissions);
+
+    if (
+      url.split('?')[0] !== '/api/auth/logout' &&
+      (await this.access?.isEnrolled(user.tenantId))
+    ) {
+      throw new ForbiddenException('Sign in with Cognito for this tenant.');
     }
 
     // D-02: Enforce Multi-Factor Authentication verification

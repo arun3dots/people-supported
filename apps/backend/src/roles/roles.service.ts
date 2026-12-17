@@ -42,7 +42,7 @@ export class RolesService {
     tenantId: string,
   ): Promise<Role> {
     const trimmedName = createRoleDto.name.trim();
-    if (RESERVED_SYSTEM_ROLES.includes(trimmedName.toLowerCase())) {
+    if (RESERVED_SYSTEM_ROLES.includes(normalizeRoleName(trimmedName))) {
       throw new ConflictException(
         `Cannot create custom role: '${createRoleDto.name}' is a reserved system role`,
       );
@@ -166,10 +166,45 @@ export class RolesService {
       throw new ForbiddenException('System roles cannot be modified');
     }
 
+    const nextName =
+      updateRoleDto.name !== undefined ? updateRoleDto.name.trim() : undefined;
+    if (nextName !== undefined) {
+      if (RESERVED_SYSTEM_ROLES.includes(normalizeRoleName(nextName))) {
+        throw new ForbiddenException(
+          `Cannot rename role to reserved system role '${nextName}'`,
+        );
+      }
+
+      const duplicate = await prisma.role.findFirst({
+        where: {
+          id: { not: id },
+          OR: [
+            {
+              name: { equals: nextName, mode: 'insensitive' },
+              tenantId,
+              deletedAt: null,
+            },
+            {
+              name: { equals: nextName, mode: 'insensitive' },
+              isSystem: true,
+              tenantId: null,
+            },
+          ],
+        },
+      });
+      if (duplicate) {
+        throw new ConflictException(
+          duplicate.isSystem
+            ? `Cannot rename role to reserved system role '${nextName}'`
+            : 'Role already exists for this tenant',
+        );
+      }
+    }
+
     const updatedRole = await prisma.role.update({
       where: { id },
       data: {
-        ...updateRoleDto,
+        ...(nextName !== undefined ? { name: nextName } : {}),
         // @ts-expect-error Prisma types are overly restrictive with Json types
         permissions: updateRoleDto.permissions
           ? toJsonValue(updateRoleDto.permissions)

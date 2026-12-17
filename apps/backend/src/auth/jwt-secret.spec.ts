@@ -1,8 +1,8 @@
 import { assertJwtSecretConfigured } from './jwt-secret.util';
 import { assertEncryptionKeyConfigured } from '@repo/db';
 
-describe('Cryptographic Secret Startup Assertions (D-04 & E-02)', () => {
-  describe('D-04: assertJwtSecretConfigured', () => {
+describe('Cryptographic Secret Startup Assertions (D-04, E-02 & vuln-0024)', () => {
+  describe('D-04 & vuln-0024: assertJwtSecretConfigured', () => {
     it('throws when JWT_SECRET is missing, "secretKey", or shorter than 32 chars in production', () => {
       expect(() => assertJwtSecretConfigured('', 'production')).toThrow(
         /FATAL \[D-04\]/,
@@ -15,7 +15,22 @@ describe('Cryptographic Secret Startup Assertions (D-04 & E-02)', () => {
       ).toThrow(/FATAL \[D-04\]/);
     });
 
-    it('returns the secret when it is >= 32 characters and not a default placeholder', () => {
+    it('rejects the leaked pentest secret and low-entropy 2-character-class secrets', () => {
+      expect(() =>
+        assertJwtSecretConfigured(
+          'abcxyz1234567890defghijklmnopqrstuvw',
+          'production',
+        ),
+      ).toThrow(/FATAL \[D-04\]/);
+      expect(() =>
+        assertJwtSecretConfigured(
+          'aaaaaaaaaaaaaaaa11111111111111112222',
+          'development',
+        ),
+      ).toThrow(/FATAL \[D-04\]/);
+    });
+
+    it('returns the secret when it is >= 32 characters with >= 3 character classes', () => {
       const strong = 'super-strong-jwt-secret-with-at-least-32-chars!';
       expect(assertJwtSecretConfigured(strong, 'production')).toBe(strong);
     });

@@ -2,6 +2,8 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { prisma, Resident } from '@repo/db';
 import { SaveDocumentDTO } from '@repo/schema';
 import { S3StorageService } from '../../storage/s3.service';
+import { assertTenantS3Key } from '../../common/utils/s3-key-scope.util';
+import { getS3BucketName } from '../../common/utils/aws-config.util';
 
 @Injectable()
 export class ResidentDocumentService {
@@ -45,6 +47,13 @@ export class ResidentDocumentService {
     contentType: string,
     tenantId: string,
   ) {
+    const resident = await prisma.resident.findFirst({
+      where: { id: residentId, tenantId, deletedAt: null },
+      select: { id: true },
+    });
+    if (!resident) {
+      throw new NotFoundException('Resident not found');
+    }
     const path = `tenant-${tenantId}/resident-${residentId}`;
     return this.s3Service.getUploadSignedUrl(fileName, contentType, path);
   }
@@ -64,10 +73,23 @@ export class ResidentDocumentService {
     creatorId: string,
     tenantId: string,
   ) {
+    const resident = await prisma.resident.findFirst({
+      where: { id: residentId, tenantId, deletedAt: null },
+      select: { id: true },
+    });
+    if (!resident) {
+      throw new NotFoundException('Resident not found');
+    }
+    const safeFileUrl = assertTenantS3Key(
+      data.fileUrl,
+      tenantId,
+      getS3BucketName(),
+    );
+
     return prisma.document.create({
       data: {
         name: data.name,
-        fileUrl: data.fileUrl,
+        fileUrl: safeFileUrl,
         fileType: data.fileType,
         fileSize: data.fileSize,
         category: data.category || 'General',
@@ -132,7 +154,23 @@ export class ResidentDocumentService {
     deleterId: string,
     tenantId: string,
   ) {
-    return this.archiveDocument(documentId, deleterId, tenantId);
+    const document = await prisma.document.findFirst({
+      where: { id: documentId, tenantId, deletedAt: null },
+    });
+
+    if (!document) {
+      throw new NotFoundException('Document not found');
+    }
+
+    return prisma.document.update({
+      where: { id: documentId },
+      data: {
+        status: 'Archived',
+        deletedAt: new Date(),
+        deletedById: deleterId,
+        updatedById: deleterId,
+      },
+    });
   }
 
   async verifyDocument(

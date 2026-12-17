@@ -1,6 +1,11 @@
 import { initKmsKeyRing, rawPrisma as prisma } from "../src";
 import { seedSystem } from "./seeds/system.seed";
-import { seedTenant, seedTenantFinancials, MAIN_BRANCH_ID } from "./seeds/tenant.seed";
+import {
+  seedTenant,
+  seedTenantFinancials,
+  DEMO_TENANT_ID,
+  MAIN_BRANCH_ID,
+} from "./seeds/tenant.seed";
 import { seedAssessmentTemplates } from "./seeds/assessment-templates.seed";
 import { seedUsers } from "./seeds/users.seed";
 import { seedShifts } from "./seeds/shifts.seed";
@@ -16,6 +21,25 @@ const DEV_PLATFORM_ADMINS = ["admin@platform.com", "sobin@3dots.co"];
 const DEV_PLATFORM_PASSWORD = "Password123!";
 
 async function main() {
+  if (process.env.NODE_ENV === "production") {
+    throw new Error(
+      "FATAL [AUTH-01]: Demo seed script with default credentials cannot run when NODE_ENV=production. Use db:seed:system instead.",
+    );
+  }
+  if (process.env.ALLOW_DEMO_SEED !== "true") {
+    const realTenantCount = await prisma.tenant.count({
+      where: {
+        id: { not: DEMO_TENANT_ID },
+        subdomain: { not: "demo" },
+        deletedAt: null,
+      },
+    });
+    if (realTenantCount > 0) {
+      throw new Error(
+        `FATAL [AUTH-01]: Refusing to run demo seed because ${realTenantCount} non-demo tenant(s) exist in this database. Set ALLOW_DEMO_SEED=true only on disposable dev databases.`,
+      );
+    }
+  }
   await initKmsKeyRing(prisma, { bootstrapMissingKeys: false });
   // Only used by this demo seed; seedSystem refuses to invent credentials.
   process.env.PLATFORM_ADMIN_EMAILS ??= DEV_PLATFORM_ADMINS.join(",");

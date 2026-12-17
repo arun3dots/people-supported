@@ -154,7 +154,7 @@ describe('StaffService', () => {
     });
 
     it('should throw BadRequestException if role is SuperAdmin', async () => {
-      (prisma.user.findUnique as jest.Mock).mockResolvedValue(null);
+      (prisma.user.findFirst as jest.Mock).mockResolvedValue(null);
       (prisma.role.findFirst as jest.Mock).mockResolvedValue({
         id: 'role-superadmin',
         name: 'SuperAdmin',
@@ -170,7 +170,7 @@ describe('StaffService', () => {
     });
 
     it('should throw ConflictException if email exists', async () => {
-      (prisma.user.findUnique as jest.Mock).mockResolvedValue({
+      (prisma.user.findFirst as jest.Mock).mockResolvedValue({
         id: 'existing',
       });
       const createStaffDto = { email: 'test@test.com' };

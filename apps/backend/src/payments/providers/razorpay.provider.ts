@@ -2,6 +2,7 @@ import {
   Injectable,
   Logger,
   BadGatewayException,
+  ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
 import * as crypto from 'crypto';
@@ -100,13 +101,24 @@ export class RazorpayProvider implements PaymentProvider {
   }
 
   verifyWebhook(rawBody: Buffer, signature: string): VerifiedWebhook {
-    const secret = process.env.RAZORPAY_WEBHOOK_SECRET ?? '';
+    const secret = process.env.RAZORPAY_WEBHOOK_SECRET?.trim();
+    if (!secret) {
+      this.logger.error(
+        'RAZORPAY_WEBHOOK_SECRET is not configured — rejecting webhook request.',
+      );
+      throw new ServiceUnavailableException(
+        'Payment webhook verification is not configured',
+      );
+    }
+    if (!signature?.trim()) {
+      throw new UnauthorizedException('Invalid webhook signature');
+    }
     const expected = crypto
       .createHmac('sha256', secret)
       .update(rawBody)
       .digest('hex');
 
-    if (!this.timingSafeEqualHex(expected, signature ?? '')) {
+    if (!this.timingSafeEqualHex(expected, signature)) {
       throw new UnauthorizedException('Invalid webhook signature');
     }
 
@@ -133,6 +145,15 @@ export class RazorpayProvider implements PaymentProvider {
     }
   }
 
+  private requireKeySecret(logMessage: string, errorMessage: string): string {
+    const secret = process.env.RAZORPAY_KEY_SECRET?.trim();
+    if (!secret) {
+      this.logger.error(logMessage);
+      throw new ServiceUnavailableException(errorMessage);
+    }
+    return secret;
+  }
+
   /**
    * Verifies the signed query Razorpay appends to the payment-link callback_url
    * after the user pays. Signature =
@@ -151,7 +172,10 @@ export class RazorpayProvider implements PaymentProvider {
       return { event: 'payment_link.return', status: 'ignored' };
     }
 
-    const secret = process.env.RAZORPAY_KEY_SECRET ?? '';
+    const secret = this.requireKeySecret(
+      'RAZORPAY_KEY_SECRET is not configured — rejecting payment return callback.',
+      'Payment return verification is not configured',
+    );
     const expected = crypto
       .createHmac('sha256', secret)
       .update(`${linkId}|${referenceId}|${linkStatus}|${paymentId}`)
@@ -229,7 +253,10 @@ export class RazorpayProvider implements PaymentProvider {
     paymentId: string,
     signature: string,
   ): boolean {
-    const secret = process.env.RAZORPAY_KEY_SECRET ?? '';
+    const secret = this.requireKeySecret(
+      'RAZORPAY_KEY_SECRET is not configured — rejecting order payment verification.',
+      'Payment verification is not configured',
+    );
     const expected = crypto
       .createHmac('sha256', secret)
       .update(`${orderId}|${paymentId}`)
