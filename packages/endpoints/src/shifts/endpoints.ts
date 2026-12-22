@@ -1,4 +1,7 @@
 import { EndpointDetails } from "../types";
+import { rotaExtensionEndpoints } from "./rota-endpoints";
+
+export * from "./rota-endpoints";
 
 export const GET_SHIFT_TYPES = "GET_SHIFT_TYPES";
 export const CREATE_SHIFT_TYPE = "CREATE_SHIFT_TYPE";
@@ -122,6 +125,7 @@ const shiftEndpoints: EndpointDetails = {
     requestType: "GET",
     endpoint: "/shifts/staff-allocation",
   },
+  ...rotaExtensionEndpoints,
 };
 
 export default shiftEndpoints;

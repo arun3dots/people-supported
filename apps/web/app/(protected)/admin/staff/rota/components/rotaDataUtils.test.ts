@@ -10,8 +10,10 @@ import {
   getScopedCommissionedHours,
 } from "./hoursSummaryUtils";
 import {
+  getCareBlockAppearance,
   getCareTypeBreakdown,
   getCommissionedHours,
+  getShiftAssignedResidentIds,
   getShiftDeliveredHours,
   getShiftPlannedHours,
   resolveStaffLocation,
@@ -214,5 +216,61 @@ describe("rotaDataUtils & hoursSummaryUtils (no fallback data)", () => {
       "all",
     );
     expect(scopedCommissioned).toBe(80);
+  });
+
+  it("recognizes modern ShiftCategory values and slot/target resident IDs", () => {
+    const sleepIn = {
+      id: "sh-sl",
+      startTime: "2026-07-10T22:00:00Z",
+      endTime: "2026-07-11T07:00:00Z",
+      shiftCategory: "SleepIn",
+      careType: null,
+      durationHours: 9,
+      targetResidentIds: ["res-1"],
+      slots: [{ assignedResidentIds: ["res-2"] }],
+    } as unknown as Shift;
+
+    const waking = {
+      id: "sh-wn",
+      startTime: "2026-07-10T21:00:00Z",
+      endTime: "2026-07-11T07:00:00Z",
+      shiftCategory: "WakingNight",
+      careType: null,
+      durationHours: 10,
+    } as unknown as Shift;
+
+    const offDay = {
+      id: "sh-off",
+      startTime: "2026-07-10T08:00:00Z",
+      endTime: "2026-07-10T16:00:00Z",
+      shiftCategory: "OffRestDay",
+      careType: null,
+      durationHours: 8,
+    } as unknown as Shift;
+
+    expect(getShiftPlannedHours(offDay)).toBe(0);
+    expect(getCareBlockAppearance(sleepIn.shiftCategory)).toMatchObject({
+      shortLabel: "Sleep-in",
+      isSleepIn: true,
+    });
+    expect(getCareBlockAppearance(waking.shiftCategory)).toMatchObject({
+      shortLabel: "Night",
+      isNight: true,
+    });
+    expect(getCareBlockAppearance(offDay.shiftCategory)).toMatchObject({
+      shortLabel: "Off",
+      isOff: true,
+    });
+    expect(getCareBlockAppearance("NursingFloor").shortLabel).toBe("Nursing");
+    expect(getShiftAssignedResidentIds(sleepIn)).toEqual(["res-1", "res-2"]);
+
+    expect(getCareTypeBreakdown([sleepIn, waking, offDay])).toEqual({
+      totalHours: 19,
+      sharedHours: 0,
+      oneToOneHours: 0,
+      twoToOneHours: 0,
+      sleepInHours: 9,
+      wakingNightHours: 10,
+    });
   });
 });

@@ -53,6 +53,30 @@ export class CreateStaffDto implements Schema.CreateStaffDTO {
   @ApiPropertyOptional({ example: 'property-uuid' })
   propertyId?: string | null;
 
+  @ApiPropertyOptional({ example: '14B0231E' })
+  nmcPin?: string | null;
+
+  @ApiPropertyOptional({ example: '2028-01-01' })
+  nmcPinExpiry?: string | Date | null;
+
+  @ApiPropertyOptional({ example: '2028-01-01' })
+  nmcRevalidationDate?: string | Date | null;
+
+  @ApiPropertyOptional({ example: false })
+  wtrOptOut?: boolean;
+
+  @ApiPropertyOptional({ example: '2026-01-01' })
+  wtrOptOutSignedAt?: string | Date | null;
+
+  @ApiPropertyOptional({ example: false })
+  isBankStaff?: boolean;
+
+  @ApiPropertyOptional({ example: 'RegisteredNurse' })
+  defaultOperationalRole?: string | null;
+
+  @ApiPropertyOptional({ example: false })
+  isDriver?: boolean;
+
   @ApiProperty({ isArray: true, required: false })
   emergencyContacts?: Schema.EmergencyContactDTO[] | null;
 }
@@ -107,6 +131,30 @@ export class UpdateStaffDto implements Schema.UpdateStaffDTO {
 
   @ApiPropertyOptional({ example: 'property-uuid' })
   propertyId?: string | null;
+
+  @ApiPropertyOptional({ example: '14B0231E' })
+  nmcPin?: string | null;
+
+  @ApiPropertyOptional({ example: '2028-01-01' })
+  nmcPinExpiry?: string | Date | null;
+
+  @ApiPropertyOptional({ example: '2028-01-01' })
+  nmcRevalidationDate?: string | Date | null;
+
+  @ApiPropertyOptional({ example: false })
+  wtrOptOut?: boolean;
+
+  @ApiPropertyOptional({ example: '2026-01-01' })
+  wtrOptOutSignedAt?: string | Date | null;
+
+  @ApiPropertyOptional({ example: false })
+  isBankStaff?: boolean;
+
+  @ApiPropertyOptional({ example: 'RegisteredNurse' })
+  defaultOperationalRole?: string | null;
+
+  @ApiPropertyOptional({ example: false })
+  isDriver?: boolean;
 
   @ApiProperty({ isArray: true, required: false })
   emergencyContacts?: Schema.EmergencyContactDTO[] | null;

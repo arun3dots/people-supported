@@ -182,5 +182,9 @@ export async function makeAPICall<T>(
   }
 
   const responseText = await response.text();
+  const contentType = response.headers.get("content-type") ?? "";
+  if (contentType.includes("text/csv") || contentType.includes("text/plain")) {
+    return responseText as unknown as T;
+  }
   return responseText ? (JSON.parse(responseText) as T) : (undefined as T);
 }

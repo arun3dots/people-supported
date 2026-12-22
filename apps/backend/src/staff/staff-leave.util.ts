@@ -1,11 +1,17 @@
-import { prisma, type User } from '@repo/db';
-import { getUkDateString } from '../common/utils/time.util';
+import type { User } from '@repo/db';
+import { RotaReadFacade } from '../rota-read/rota-read.facade';
 
-/** Calendar leave is inclusive of its end date; shift leave uses exact times. */
+const defaultRotaRead = new RotaReadFacade();
+
+/**
+ * Resolves staff currently on Approved unified LeaveRequest using UK calendar-day
+ * inclusive bounds (full-day) or exact timestamps (partial-day) via RotaReadFacade.
+ */
 export async function getStaffOnLeaveIds(
   users: Pick<User, 'id' | 'tenantId'>[],
   branchId: string,
   now = new Date(),
+  rotaRead: RotaReadFacade = defaultRotaRead,
 ): Promise<Set<string>> {
   if (users.length === 0) return new Set();
 
@@ -17,35 +23,6 @@ export async function getStaffOnLeaveIds(
         .filter((id): id is string => id !== null),
     ),
   ];
-  // LeaveRequest dates come from date inputs and are stored at UTC midnight.
-  const today = new Date(`${getUkDateString(now)}T00:00:00.000Z`);
-  const [calendarLeave, shiftLeave] = await Promise.all([
-    prisma.leaveRequest.findMany({
-      where: {
-        tenantId: { in: tenantIds },
-        staffId: { in: userIds },
-        status: 'Approved',
-        startDate: { lte: today },
-        endDate: { gte: today },
-      },
-      select: { staffId: true },
-    }),
-    prisma.shiftRequest.findMany({
-      where: {
-        tenantId: { in: tenantIds },
-        branchId,
-        userId: { in: userIds },
-        type: 'Leave',
-        status: 'Approved',
-        startTime: { lte: now },
-        endTime: { gte: now },
-      },
-      select: { userId: true },
-    }),
-  ]);
 
-  return new Set([
-    ...calendarLeave.map((leave) => leave.staffId),
-    ...shiftLeave.map((leave) => leave.userId),
-  ]);
+  return rotaRead.getStaffOnLeaveIds(tenantIds, userIds, now, branchId);
 }

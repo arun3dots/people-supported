@@ -45,8 +45,9 @@ export class ShiftQueryService {
     const where: Prisma.ShiftWhereInput = {
       tenantId,
       deletedAt: null,
+      status: 'Published',
       assignments: {
-        some: { userId },
+        some: { userId, deletedAt: null },
       },
     };
 

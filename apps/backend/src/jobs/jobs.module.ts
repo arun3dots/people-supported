@@ -9,10 +9,11 @@ import { ShiftReminderWorker } from './shift-reminder.worker';
 import { ShiftOverrunWorker } from './shift-overrun.worker';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { PaymentsModule } from '../payments/payments.module';
+import { RotaReadModule } from '../rota-read/rota-read.module';
 import { ShiftsModule } from '../shifts/shifts.module';
 
 @Module({
-  imports: [NotificationsModule, PaymentsModule, ShiftsModule],
+  imports: [NotificationsModule, PaymentsModule, RotaReadModule, ShiftsModule],
   providers: [
     MedicationAlertWorker,
     TaskAlertWorker,

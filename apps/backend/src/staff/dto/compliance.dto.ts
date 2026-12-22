@@ -53,6 +53,9 @@ export class CreateRtwDto {
   @ApiPropertyOptional({ example: 'Max 20 hours per week' })
   workRestrictions?: string | null;
 
+  @ApiPropertyOptional({ example: 20 })
+  maxHoursPerWeek?: number | null;
+
   @ApiPropertyOptional({ example: 'https://s3.example.com/doc.pdf' })
   documentUrl?: string | null;
 }

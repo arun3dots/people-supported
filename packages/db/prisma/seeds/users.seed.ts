@@ -17,6 +17,9 @@ export async function seedUsers(prisma: PrismaClient): Promise<void> {
       roleId: "sys-role-admin",
       department: "Administration",
       phone: "+44 7700 900100",
+      defaultOperationalRole: "RegisteredManager",
+      contractedHoursPerWeek: 37.5,
+      nmcPin: null as string | null,
     },
     {
       id: "demo-user-manager",
@@ -25,6 +28,9 @@ export async function seedUsers(prisma: PrismaClient): Promise<void> {
       roleId: "sys-role-manager",
       department: "Management",
       phone: "+44 7700 900101",
+      defaultOperationalRole: "DeputyManager",
+      contractedHoursPerWeek: 37.5,
+      nmcPin: null as string | null,
     },
     {
       id: "demo-user-nurse",
@@ -33,6 +39,9 @@ export async function seedUsers(prisma: PrismaClient): Promise<void> {
       roleId: "sys-role-nurse",
       department: "Clinical Lead",
       phone: "+44 7700 900102",
+      defaultOperationalRole: "NurseInCharge",
+      contractedHoursPerWeek: 37.5,
+      nmcPin: "14B0231E",
     },
     {
       id: "demo-user-nurse-2",
@@ -41,6 +50,9 @@ export async function seedUsers(prisma: PrismaClient): Promise<void> {
       roleId: "sys-role-nurse",
       department: "Clinical Lead",
       phone: "+44 7700 900104",
+      defaultOperationalRole: "RegisteredNurse",
+      contractedHoursPerWeek: 36,
+      nmcPin: "18C0412E",
     },
     {
       id: "demo-user-carer",
@@ -49,6 +61,9 @@ export async function seedUsers(prisma: PrismaClient): Promise<void> {
       roleId: "sys-role-carer",
       department: "Nursing & Care",
       phone: "+44 7700 900103",
+      defaultOperationalRole: "SeniorCarer",
+      contractedHoursPerWeek: 37.5,
+      nmcPin: null as string | null,
     },
     {
       id: "demo-user-carer-2",
@@ -57,13 +72,19 @@ export async function seedUsers(prisma: PrismaClient): Promise<void> {
       roleId: "sys-role-carer",
       department: "Nursing & Care",
       phone: "+44 7700 900105",
+      defaultOperationalRole: "HealthcareAssistant",
+      contractedHoursPerWeek: 37.5,
+      nmcPin: null as string | null,
     },
   ];
 
+  const nmcPinExpiry = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000);
+
   for (const u of demoStaff) {
     const user = await prisma.user.upsert({
-      where: { email: u.email },
+      where: { id: u.id },
       update: {
+        email: u.email,
         passwordHash,
         tenantId: DEMO_TENANT_ID,
         roleId: u.roleId,
@@ -95,6 +116,9 @@ export async function seedUsers(prisma: PrismaClient): Promise<void> {
         department: u.department,
         phoneNumber: u.phone,
         city: "Oxford",
+        contractedHoursPerWeek: u.contractedHoursPerWeek,
+        defaultOperationalRole: u.defaultOperationalRole,
+        ...(u.nmcPin ? { nmcPin: u.nmcPin, nmcPinExpiry } : {}),
       },
       create: {
         userId: user.id,
@@ -103,6 +127,11 @@ export async function seedUsers(prisma: PrismaClient): Promise<void> {
         city: "Oxford",
         addressLine1: "Staff Quarters, 124 St John's Way",
         startDate: new Date("2023-01-15"),
+        contractType: "Full-time",
+        contractedHoursPerWeek: u.contractedHoursPerWeek,
+        defaultOperationalRole: u.defaultOperationalRole,
+        nmcPin: u.nmcPin,
+        nmcPinExpiry: u.nmcPin ? nmcPinExpiry : null,
       },
     };
     encryptPrismaWrite("UserProfile", "upsert", profile);

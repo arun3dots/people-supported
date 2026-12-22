@@ -124,6 +124,17 @@ model Tenant {
   auditSchedules            AuditSchedule[]
   cqcNotifications          CqcNotification[]
   leaveRequests             LeaveRequest[]
+  branchRotaPolicies        BranchRotaPolicy[]
+  rotaPeriods               RotaPeriod[]
+  safeStaffingRules         SafeStaffingRule[]
+  rotaPatterns              RotaPattern[]
+  shiftRoleSlots            ShiftRoleSlot[]
+  openShiftOffers           OpenShiftOffer[]
+  agencyBookings            AgencyBooking[]
+  staffAvailabilities       StaffAvailability[]
+  shiftSwapRequests         ShiftSwapRequest[]
+  shiftHandovers            ShiftHandover[]
+  commissionedHoursBudgets  CommissionedHoursBudget[]
 }
 
 model Branch {
@@ -134,8 +145,12 @@ model Branch {
   addressLine1    String?
   addressLine2    String?
   city            String?
-  postcode        String?
-  status          String    @default("Active")
+  postcode             String?
+  careSetting          String?   // SupportedLiving | ResidentialCare | NursingCare | DualRegistered
+  latitude             Float?
+  longitude            Float?
+  geofenceRadiusMeters Int?
+  status               String    @default("Active")
   createdAt       DateTime  @default(now())
   updatedAt       DateTime  @updatedAt
   createdById     String?
@@ -176,6 +191,18 @@ model Branch {
   staffShiftLogs    StaffShiftLog[]
   departments       Department[]
   clinicalEscalations ClinicalEscalation[]
+  rotaPolicy        BranchRotaPolicy?
+  rotaPeriods       RotaPeriod[]
+  safeStaffingRules SafeStaffingRule[]
+  rotaPatterns      RotaPattern[]
+  shiftRoleSlots    ShiftRoleSlot[]
+  openShiftOffers   OpenShiftOffer[]
+  agencyBookings    AgencyBooking[]
+  leaveRequests     LeaveRequest[]
+  staffAvailabilities StaffAvailability[]
+  shiftSwapRequests ShiftSwapRequest[]
+  shiftHandovers    ShiftHandover[]
+  commissionedHoursBudgets CommissionedHoursBudget[]
 
   @@index([tenantId])
 }
@@ -255,6 +282,11 @@ model Scheme {
   updatedAt         DateTime  @updatedAt
   updatedById       String?
   wings             Wing[]
+  shifts            Shift[]
+  safeStaffingRules SafeStaffingRule[]
+  rotaPatterns      RotaPattern[]
+  rotaPatternSlots  RotaPatternSlot[]
+  commissionedHoursBudgets CommissionedHoursBudget[]
   tenant            Tenant    @relation(fields: [tenantId], references: [id])
   branch            Branch    @relation(fields: [branchId], references: [id])
 
@@ -271,9 +303,13 @@ model Wing {
   code            String?
   description     String?
   primaryContact  String?
-  notes           String?
-  propertyDetails Json?
-  createdAt       DateTime  @default(now())
+  notes                String?
+  propertyDetails      Json?
+  careSettingOverride  String?   // SupportedLiving | ResidentialCare | NursingCare
+  latitude             Float?
+  longitude            Float?
+  geofenceRadiusMeters Int?
+  createdAt            DateTime  @default(now())
   createdById String?
   deletedAt   DateTime?
   deletedById String?
@@ -282,6 +318,10 @@ model Wing {
   updatedById String?
   rooms       Room[]
   shifts      Shift[]
+  safeStaffingRules SafeStaffingRule[]
+  rotaPatterns RotaPattern[]
+  rotaPatternSlots RotaPatternSlot[]
+  shiftHandovers ShiftHandover[]
   scheme      Scheme?   @relation(fields: [schemeId], references: [id], onDelete: SetNull)
   tenant      Tenant    @relation(fields: [tenantId], references: [id])
   branch      Branch    @relation(fields: [branchId], references: [id])
@@ -312,6 +352,7 @@ model Room {
   updatedAt        DateTime  @updatedAt
   updatedById      String?
   beds             Bed[]
+  shifts           Shift[]
   wing             Wing      @relation(fields: [wingId], references: [id])
   branch           Branch    @relation(fields: [branchId], references: [id])
   staff            User[]    @relation("StaffRooms")
@@ -432,6 +473,14 @@ model User {
   staffAppraisals        StaffAppraisal[]        @relation("StaffAppraisals")
   appraiserSessions      StaffAppraisal[]        @relation("AppraiserSessions")
   leaveRequests          LeaveRequest[]
+  assignedRoleSlots      ShiftRoleSlot[]         @relation("SlotAssignedUser")
+  openShiftTargetedOffers OpenShiftOffer[]       @relation("OpenOfferTargetUser")
+  openShiftClaimedOffers OpenShiftOffer[]        @relation("OpenOfferClaimedBy")
+  staffAvailabilities    StaffAvailability[]
+  shiftSwapRequestsRequested ShiftSwapRequest[]  @relation("SwapRequester")
+  shiftSwapRequestsTargeted  ShiftSwapRequest[]  @relation("SwapTarget")
+  shiftHandoversAuthored ShiftHandover[]         @relation("HandoverAuthor")
+  rotaPatternDefaultSlots RotaPatternSlot[]      @relation("PatternSlotDefaultUser")
 
   @@unique([tenantId, email])
   @@unique([tenantId, cognitoSub])
@@ -577,6 +626,14 @@ model UserProfile {
   schemeId               String?
   propertyId             String?
   employmentDetails      Json?
+  nmcPin                 String?
+  nmcPinExpiry           DateTime?
+  nmcRevalidationDate    DateTime?
+  wtrOptOut              Boolean   @default(false)
+  wtrOptOutSignedAt      DateTime?
+  isBankStaff            Boolean   @default(false)
+  defaultOperationalRole String?
+  isDriver               Boolean   @default(false)
   createdAt       DateTime  @default(now())
   updatedAt       DateTime  @updatedAt
   createdById     String?
@@ -632,6 +689,7 @@ model RightToWorkCheck {
   expiryDate       DateTime?
   followUpDate     DateTime?
   workRestrictions String?
+  maxHoursPerWeek  Float?
   documentUrl      String? // Link to uploaded scan/PDF
   createdAt        DateTime  @default(now())
   updatedAt        DateTime  @updatedAt
@@ -791,6 +849,8 @@ model Resident {
   visitorLogs            VisitorLog[]
   peepRecord             PeepRecord?
   cqcNotifications       CqcNotification[]
+  safeStaffingRules      SafeStaffingRule[]
+  commissionedHoursBudgets CommissionedHoursBudget[]
 
   @@index([tenantId])
   @@index([branchId])
@@ -1934,62 +1994,99 @@ model ShiftType {
   deletedAt   DateTime?
   deletedById String?
   tenant      Tenant    @relation(fields: [tenantId], references: [id])
-  branch      Branch    @relation(fields: [branchId], references: [id])
-  shifts      Shift[]
+  branch       Branch            @relation(fields: [branchId], references: [id])
+  shifts       Shift[]
+  patternSlots RotaPatternSlot[]
 
   @@index([tenantId])
   @@index([branchId])
 }
 
 model Shift {
-  id          String            @id @default(uuid())
-  tenantId    String
-  branchId    String
-  typeId      String? // Link to ShiftType
-  wingId      String? // Optional
-  startTime   DateTime
-  endTime     DateTime
-  status      String            @default("Draft") // Draft, Published
-  careType    String?           // Shared Care (Core Support), 1:1 Dedicated Support, Sleep-in (Overnight), Waking Night, Off / Rest Day
-  shiftWindow String?           // e.g. 07:00 - 15:00
-  durationHours Float?          // e.g. 8.0
-  notes       String?
-  createdAt   DateTime          @default(now())
-  createdById String?
-  deletedAt   DateTime?
-  deletedById String?
-  updatedAt   DateTime          @updatedAt
-  updatedById String?
-  handover    Handover?
-  type        ShiftType?        @relation(fields: [typeId], references: [id])
-  tenant      Tenant            @relation(fields: [tenantId], references: [id])
-  branch      Branch            @relation(fields: [branchId], references: [id])
-  wing        Wing?             @relation(fields: [wingId], references: [id])
-  assignments ShiftAssignment[]
-  requests    ShiftRequest[]
-  staffLogs   StaffShiftLog[]
+  id                   String            @id @default(uuid())
+  tenantId             String
+  branchId             String
+  typeId               String? // Link to ShiftType
+  wingId               String? // Optional
+  schemeId             String?
+  roomId               String?
+  rotaPeriodId         String?
+  patternId            String?
+  startTime            DateTime
+  endTime              DateTime
+  status               String            @default("Draft") // Draft, Published, Cancelled
+  careType             String?           // Shared Care (Core Support), 1:1 Dedicated Support, Sleep-in (Overnight), Waking Night, Off / Rest Day
+  shiftCategory        String            @default("SharedCore")
+  shiftBand            String?
+  shiftWindow          String?           // e.g. 07:00 - 15:00
+  durationHours        Float?            // e.g. 8.0
+  requiredHeadcount    Int               @default(1)
+  breakDurationMinutes Int               @default(0)
+  isBreakPaid          Boolean           @default(false)
+  isSleepIn            Boolean           @default(false)
+  cancellationReason   String?
+  targetResidentIds    String[]          @default([])
+  notes                String?
+  createdAt            DateTime          @default(now())
+  createdById          String?
+  deletedAt            DateTime?
+  deletedById          String?
+  updatedAt            DateTime          @updatedAt
+  updatedById          String?
+  handover             Handover?
+  type                 ShiftType?        @relation(fields: [typeId], references: [id])
+  tenant               Tenant            @relation(fields: [tenantId], references: [id])
+  branch               Branch            @relation(fields: [branchId], references: [id])
+  wing                 Wing?             @relation(fields: [wingId], references: [id])
+  scheme               Scheme?           @relation(fields: [schemeId], references: [id], onDelete: SetNull)
+  room                 Room?             @relation(fields: [roomId], references: [id], onDelete: SetNull)
+  rotaPeriod           RotaPeriod?       @relation(fields: [rotaPeriodId], references: [id], onDelete: SetNull)
+  pattern              RotaPattern?      @relation(fields: [patternId], references: [id], onDelete: SetNull)
+  assignments          ShiftAssignment[]
+  slots                ShiftRoleSlot[]
+  openOffers           OpenShiftOffer[]
+  agencyBookings       AgencyBooking[]
+  requests             ShiftRequest[]
+  staffLogs            StaffShiftLog[]
+  shiftHandovers       ShiftHandover[]
 
   @@index([tenantId])
   @@index([branchId])
+  @@index([tenantId, branchId, startTime, endTime])
+  @@index([wingId, startTime])
+  @@index([schemeId])
+  @@index([rotaPeriodId])
 }
 
 model ShiftAssignment {
-  id                  String    @id @default(uuid())
+  id                  String         @id @default(uuid())
+  tenantId            String?
+  branchId            String?
   shiftId             String
   userId              String
+  slotId              String?
   role                String
-  createdAt           DateTime  @default(now())
+  operationalRole     String?
+  createdAt           DateTime       @default(now())
   createdById         String?
   deletedAt           DateTime?
   deletedById         String?
-  updatedAt           DateTime  @updatedAt
+  updatedAt           DateTime       @updatedAt
   updatedById         String?
   assignedResidentIds String[]
   assignedRoomIds     String[]
   overrideReason      String?
-  flagCompliance      Boolean   @default(false)
-  shift               Shift     @relation(fields: [shiftId], references: [id])
-  user                User      @relation(fields: [userId], references: [id])
+  overrideById        String?
+  complianceSnapshot  Json?
+  flagCompliance      Boolean        @default(false)
+  shift               Shift          @relation(fields: [shiftId], references: [id])
+  user                User           @relation(fields: [userId], references: [id])
+  slot                ShiftRoleSlot? @relation(fields: [slotId], references: [id], onDelete: SetNull)
+
+  @@index([shiftId, deletedAt])
+  @@index([userId, deletedAt])
+  @@index([tenantId, branchId])
+  @@index([slotId])
 }
 
 model Handover {
@@ -2371,27 +2468,47 @@ model AssessmentTemplate {
 }
 
 model StaffShiftLog {
-  id              String    @id @default(uuid())
-  tenantId        String
-  branchId        String
-  shiftId         String
-  userId          String
-  actualStartTime DateTime  @default(now())
-  actualEndTime   DateTime?
-  status          String    @default("Started") // Started, Completed, Cancelled
-  handoverNotes   String?
-  tasksCompleted  Int       @default(0)
-  tasksTotal      Int       @default(0)
-  createdAt       DateTime  @default(now())
-  updatedAt       DateTime  @updatedAt
-  shift           Shift     @relation(fields: [shiftId], references: [id])
-  user            User      @relation(fields: [userId], references: [id])
-  tenant          Tenant    @relation(fields: [tenantId], references: [id])
-  branch          Branch    @relation(fields: [branchId], references: [id])
+  id                    String          @id @default(uuid())
+  tenantId              String
+  branchId              String
+  shiftId               String
+  userId                String
+  slotId                String?
+  actualStartTime       DateTime        @default(now())
+  actualEndTime         DateTime?
+  status                String          @default("Started") // Started, Completed, Cancelled
+  handoverNotes         String?
+  tasksCompleted        Int             @default(0)
+  tasksTotal            Int             @default(0)
+  clockInLat            Float?
+  clockInLng            Float?
+  clockInAccuracyMeters Float?
+  clockInGeofenceStatus String?         // Inside | Outside | Bypassed | NotRequired
+  clockOutLat           Float?
+  clockOutLng           Float?
+  disturbedSleepMinutes Int             @default(0)
+  disturbedSleepNotes   String?
+  adjustedStartTime     DateTime?
+  adjustedEndTime       DateTime?
+  adjustedBreakMinutes  Int?
+  attendanceStatus      String          @default("Pending") // Pending | Approved | Disputed | Locked
+  adjustmentReason      String?
+  adjustedById          String?
+  adjustedAt            DateTime?
+  createdAt             DateTime        @default(now())
+  updatedAt             DateTime        @updatedAt
+  shift                 Shift           @relation(fields: [shiftId], references: [id])
+  user                  User            @relation(fields: [userId], references: [id])
+  tenant                Tenant          @relation(fields: [tenantId], references: [id])
+  branch                Branch          @relation(fields: [branchId], references: [id])
+  slot                  ShiftRoleSlot?  @relation(fields: [slotId], references: [id], onDelete: SetNull)
+  shiftHandovers        ShiftHandover[]
 
   @@index([tenantId, userId])
   @@index([branchId])
   @@index([shiftId])
+  @@index([slotId])
+  @@index([attendanceStatus])
 }
 
 model ClinicalEscalation {
@@ -2861,25 +2978,429 @@ model CqcNotification {
 // Leave Management
 // ----------------------------------------------------------------------------
 model LeaveRequest {
-  id          String    @id @default(uuid())
-  tenantId    String
-  staffId     String
-  type        String    // Annual Leave, Sick Leave, Compassionate, Training, TOIL, Unpaid
-  startDate   DateTime
-  endDate     DateTime
-  reason      String?
-  status      String    @default("Pending") // Pending, Approved, Declined, Cancelled
-  adminNotes  String?
-  createdById String
-  updatedById String?
-  createdAt   DateTime  @default(now())
-  updatedAt   DateTime  @updatedAt
+  id                   String    @id @default(uuid())
+  tenantId             String
+  branchId             String?
+  staffId              String
+  type                 String    // Annual Leave, Sick Leave, Compassionate, Training, TOIL, Unpaid
+  startDate            DateTime
+  endDate              DateTime
+  isPartialDay         Boolean   @default(false)
+  startTime            DateTime?
+  endTime              DateTime?
+  reason               String?
+  status               String    @default("Pending") // Pending, Approved, Declined, Cancelled
+  adminNotes           String?
+  legacyShiftRequestId String?   @unique
+  createdById          String
+  updatedById          String?
+  deletedAt            DateTime?
+  deletedById          String?
+  createdAt            DateTime  @default(now())
+  updatedAt            DateTime  @updatedAt
 
-  tenant      Tenant    @relation(fields: [tenantId], references: [id])
-  staff       User      @relation(fields: [staffId], references: [id])
+  tenant               Tenant    @relation(fields: [tenantId], references: [id])
+  branch               Branch?   @relation(fields: [branchId], references: [id])
+  staff                User      @relation(fields: [staffId], references: [id])
 
   @@index([tenantId, staffId])
+  @@index([tenantId, branchId, status])
+  @@index([staffId, startDate, endDate])
   @@index([status])
+}
+
+// ----------------------------------------------------------------------------
+// Multi-Setting Rota Models (CQC Reg 18, Open/Agency, Swaps, Handovers, SL Hours)
+// ----------------------------------------------------------------------------
+model BranchRotaPolicy {
+  id                      String    @id @default(uuid())
+  tenantId                String
+  branchId                String    @unique
+  earlyClockInMinutes     Int       @default(15)
+  lateClockInGraceMinutes Int       @default(30)
+  requireGeofence         Boolean   @default(false)
+  allowManagerSelfAssign  Boolean   @default(true)
+  defaultBreakMinutes     Int       @default(30)
+  breaksPaid              Boolean   @default(false)
+  ruleOverrides           Json?
+  customOperationalRoles  Json?
+  createdAt               DateTime  @default(now())
+  updatedAt               DateTime  @updatedAt
+  createdById             String?
+  updatedById             String?
+  deletedAt               DateTime?
+  deletedById             String?
+
+  tenant                  Tenant    @relation(fields: [tenantId], references: [id])
+  branch                  Branch    @relation(fields: [branchId], references: [id])
+
+  @@index([tenantId])
+}
+
+model RotaPeriod {
+  id            String    @id @default(uuid())
+  tenantId      String
+  branchId      String
+  weekStartDate DateTime
+  status        String    @default("Draft") // Draft | Published | Locked
+  publishedAt   DateTime?
+  publishedById String?
+  lockedAt      DateTime?
+  lockedById    String?
+  unlockReason  String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  createdById   String?
+  updatedById   String?
+  deletedAt     DateTime?
+  deletedById   String?
+
+  tenant        Tenant    @relation(fields: [tenantId], references: [id])
+  branch        Branch    @relation(fields: [branchId], references: [id])
+  shifts        Shift[]
+
+  @@unique([branchId, weekStartDate])
+  @@index([tenantId, branchId])
+  @@index([status])
+}
+
+model SafeStaffingRule {
+  id                      String    @id @default(uuid())
+  tenantId                String
+  branchId                String
+  schemeId                String?
+  wingId                  String?
+  residentId              String?
+  name                    String
+  dayOfWeek               Int?
+  shiftBand               String    // Early | Late | LongDay | Twilight | Night | SleepIn
+  startTime               String
+  endTime                 String
+  shiftCategory           String
+  minStaffCount           Int
+  roleRequirements        Json
+  weeklyCommissionedHours Float?
+  isActive                Boolean   @default(true)
+  createdAt               DateTime  @default(now())
+  updatedAt               DateTime  @updatedAt
+  createdById             String?
+  updatedById             String?
+  deletedAt               DateTime?
+  deletedById             String?
+
+  tenant                  Tenant    @relation(fields: [tenantId], references: [id])
+  branch                  Branch    @relation(fields: [branchId], references: [id])
+  scheme                  Scheme?   @relation(fields: [schemeId], references: [id], onDelete: SetNull)
+  wing                    Wing?     @relation(fields: [wingId], references: [id], onDelete: SetNull)
+  resident                Resident? @relation(fields: [residentId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, branchId])
+  @@index([wingId])
+  @@index([schemeId])
+  @@index([residentId])
+}
+
+model RotaPattern {
+  id          String            @id @default(uuid())
+  tenantId    String
+  branchId    String
+  name        String
+  cycleWeeks  Int               @default(1)
+  wingId      String?
+  schemeId    String?
+  isActive    Boolean           @default(true)
+  createdAt   DateTime          @default(now())
+  updatedAt   DateTime          @updatedAt
+  createdById String?
+  updatedById String?
+  deletedAt   DateTime?
+  deletedById String?
+
+  tenant      Tenant            @relation(fields: [tenantId], references: [id])
+  branch      Branch            @relation(fields: [branchId], references: [id])
+  wing        Wing?             @relation(fields: [wingId], references: [id], onDelete: SetNull)
+  scheme      Scheme?           @relation(fields: [schemeId], references: [id], onDelete: SetNull)
+  slots       RotaPatternSlot[]
+  shifts      Shift[]
+
+  @@index([tenantId, branchId])
+}
+
+model RotaPatternSlot {
+  id                    String      @id @default(uuid())
+  patternId             String
+  weekIndex             Int         @default(0)
+  dayOfWeek             Int
+  startTime             String
+  endTime               String
+  shiftTypeId           String?
+  shiftCategory         String      @default("SharedCore")
+  wingId                String?
+  schemeId              String?
+  residentIds           String[]    @default([])
+  operationalRole       String
+  requiredCount         Int         @default(1)
+  defaultUserId         String?
+  isNurseInCharge       Boolean     @default(false)
+  isShiftLeader         Boolean     @default(false)
+  requiresNmcPin        Boolean     @default(false)
+  requiresMedsCompetent Boolean     @default(false)
+  breakMinutes          Int         @default(0)
+  isBreakPaid           Boolean     @default(false)
+  createdAt             DateTime    @default(now())
+  updatedAt             DateTime    @updatedAt
+
+  pattern               RotaPattern @relation(fields: [patternId], references: [id], onDelete: Cascade)
+  shiftType             ShiftType?  @relation(fields: [shiftTypeId], references: [id], onDelete: SetNull)
+  wing                  Wing?       @relation(fields: [wingId], references: [id], onDelete: SetNull)
+  scheme                Scheme?     @relation(fields: [schemeId], references: [id], onDelete: SetNull)
+  defaultUser           User?       @relation("PatternSlotDefaultUser", fields: [defaultUserId], references: [id], onDelete: SetNull)
+
+  @@index([patternId])
+}
+
+model ShiftRoleSlot {
+  id                      String             @id @default(uuid())
+  tenantId                String
+  branchId                String
+  shiftId                 String
+  operationalRole         String
+  slotIndex               Int                @default(1)
+  slotStatus              String             @default("Open") // Open | Offered | Assigned | AgencyBooked | Cancelled
+  isNurseInCharge         Boolean            @default(false)
+  isShiftLeader           Boolean            @default(false)
+  isSupernumerary         Boolean            @default(false)
+  requiresNmcPin          Boolean            @default(false)
+  requiresMedsCompetent   Boolean            @default(false)
+  assignedUserId          String?
+  agencyBookingId         String?
+  assignedResidentIds     String[]           @default([])
+  assignedRoomIds         String[]           @default([])
+  complianceSnapshot      Json?
+  overrideReason          String?
+  overrideById            String?
+  flagCompliance          Boolean            @default(false)
+  createdAt               DateTime           @default(now())
+  updatedAt               DateTime           @updatedAt
+  createdById             String?
+  updatedById             String?
+  deletedAt               DateTime?
+  deletedById             String?
+
+  tenant                  Tenant             @relation(fields: [tenantId], references: [id])
+  branch                  Branch             @relation(fields: [branchId], references: [id])
+  shift                   Shift              @relation(fields: [shiftId], references: [id], onDelete: Cascade)
+  assignedUser            User?              @relation("SlotAssignedUser", fields: [assignedUserId], references: [id], onDelete: SetNull)
+  assignments             ShiftAssignment[]
+  openOffers              OpenShiftOffer[]
+  agencyBookings          AgencyBooking[]
+  staffShiftLogs          StaffShiftLog[]
+  swapRequestsAsRequester ShiftSwapRequest[] @relation("SwapRequesterSlot")
+  swapRequestsAsTarget    ShiftSwapRequest[] @relation("SwapTargetSlot")
+
+  @@index([tenantId, branchId])
+  @@index([shiftId, deletedAt])
+  @@index([assignedUserId, deletedAt])
+  @@index([slotStatus])
+}
+
+model OpenShiftOffer {
+  id           String        @id @default(uuid())
+  tenantId     String
+  branchId     String
+  slotId       String
+  shiftId      String
+  targetUserId String?
+  channel      String        @default("InternalPool") // InternalPool | BankPool | DirectOffer
+  status       String        @default("Open") // Open | Claimed | Approved | Rejected | Expired | Withdrawn
+  claimedById  String?
+  claimedAt    DateTime?
+  reviewedById String?
+  reviewedAt   DateTime?
+  reviewNote   String?
+  expiresAt    DateTime?
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+  createdById  String?
+  updatedById  String?
+  deletedAt    DateTime?
+  deletedById  String?
+
+  tenant       Tenant        @relation(fields: [tenantId], references: [id])
+  branch       Branch        @relation(fields: [branchId], references: [id])
+  slot         ShiftRoleSlot @relation(fields: [slotId], references: [id], onDelete: Cascade)
+  shift        Shift         @relation(fields: [shiftId], references: [id], onDelete: Cascade)
+  targetUser   User?         @relation("OpenOfferTargetUser", fields: [targetUserId], references: [id], onDelete: SetNull)
+  claimedBy    User?         @relation("OpenOfferClaimedBy", fields: [claimedById], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, branchId, status])
+  @@index([slotId])
+  @@index([shiftId])
+  @@index([targetUserId])
+}
+
+model AgencyBooking {
+  id              String        @id @default(uuid())
+  tenantId        String
+  branchId        String
+  slotId          String
+  shiftId         String
+  agencyName      String
+  workerName      String
+  workerPhone     String?
+  operationalRole String
+  nmcPin          String?
+  dbsVerified     Boolean       @default(false)
+  rtwVerified     Boolean       @default(false)
+  complianceNotes String?
+  hourlyRate      Float?
+  estimatedCost   Float?
+  bookingRef      String?
+  status          String        @default("Confirmed") // Requested | Confirmed | Attended | Cancelled | NoShow
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+  createdById     String?
+  updatedById     String?
+  deletedAt       DateTime?
+  deletedById     String?
+
+  tenant          Tenant        @relation(fields: [tenantId], references: [id])
+  branch          Branch        @relation(fields: [branchId], references: [id])
+  slot            ShiftRoleSlot @relation(fields: [slotId], references: [id], onDelete: Cascade)
+  shift           Shift         @relation(fields: [shiftId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, branchId, status])
+  @@index([shiftId])
+  @@index([slotId])
+}
+
+model StaffAvailability {
+  id           String    @id @default(uuid())
+  tenantId     String
+  branchId     String
+  userId       String
+  kind         String    // RecurringWeekly | DateOverride
+  dayOfWeek    Int?
+  specificDate DateTime?
+  startTime    String?
+  endTime      String?
+  preference   String    // Available | Preferred | Unavailable
+  notes        String?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+  createdById  String?
+  updatedById  String?
+  deletedAt    DateTime?
+  deletedById  String?
+
+  tenant       Tenant    @relation(fields: [tenantId], references: [id])
+  branch       Branch    @relation(fields: [branchId], references: [id])
+  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, branchId, userId])
+  @@index([userId, kind])
+}
+
+model ShiftSwapRequest {
+  id                  String         @id @default(uuid())
+  tenantId            String
+  branchId            String
+  requesterUserId     String
+  requesterSlotId     String
+  targetUserId        String?
+  targetSlotId        String?
+  requestType         String         // Swap | Cover
+  status              String         @default("PendingPeer") // PendingPeer | PendingManager | Approved | Rejected | Cancelled
+  peerAcceptedAt      DateTime?
+  managerReviewedById String?
+  managerReviewedAt   DateTime?
+  reason              String?
+  managerNote         String?
+  complianceWarnings  Json?
+  createdAt           DateTime       @default(now())
+  updatedAt           DateTime       @updatedAt
+  createdById         String?
+  updatedById         String?
+  deletedAt           DateTime?
+  deletedById         String?
+
+  tenant              Tenant         @relation(fields: [tenantId], references: [id])
+  branch              Branch         @relation(fields: [branchId], references: [id])
+  requesterUser       User           @relation("SwapRequester", fields: [requesterUserId], references: [id])
+  requesterSlot       ShiftRoleSlot  @relation("SwapRequesterSlot", fields: [requesterSlotId], references: [id])
+  targetUser          User?          @relation("SwapTarget", fields: [targetUserId], references: [id], onDelete: SetNull)
+  targetSlot          ShiftRoleSlot? @relation("SwapTargetSlot", fields: [targetSlotId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, branchId, status])
+  @@index([requesterUserId])
+  @@index([targetUserId])
+}
+
+model ShiftHandover {
+  id               String         @id @default(uuid())
+  tenantId         String
+  branchId         String
+  shiftId          String
+  staffShiftLogId  String?
+  wingId           String?
+  authorUserId     String
+  handoverType     String         @default("General") // General | ClinicalRN | ShiftLeader | Property
+  comment          String
+  missedTasks      Int            @default(0)
+  incidentCount    Int            @default(0)
+  clinicalFlags    Json?
+  lockedAt         DateTime       @default(now())
+  legacyHandoverId String?        @unique
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+  createdById      String?
+  updatedById      String?
+  deletedAt        DateTime?
+  deletedById      String?
+
+  tenant           Tenant         @relation(fields: [tenantId], references: [id])
+  branch           Branch         @relation(fields: [branchId], references: [id])
+  shift            Shift          @relation(fields: [shiftId], references: [id], onDelete: Cascade)
+  staffShiftLog    StaffShiftLog? @relation(fields: [staffShiftLogId], references: [id], onDelete: SetNull)
+  wing             Wing?          @relation(fields: [wingId], references: [id], onDelete: SetNull)
+  authorUser       User           @relation("HandoverAuthor", fields: [authorUserId], references: [id])
+
+  @@index([tenantId, branchId])
+  @@index([shiftId])
+  @@index([wingId])
+}
+
+model CommissionedHoursBudget {
+  id                       String    @id @default(uuid())
+  tenantId                 String
+  branchId                 String
+  schemeId                 String?
+  residentId               String?
+  commissioningLa          String?
+  poReference              String?
+  effectiveFrom            DateTime
+  effectiveTo              DateTime?
+  sharedCoreHoursPerWeek   Float     @default(0)
+  oneToOneHoursPerWeek     Float     @default(0)
+  twoToOneHoursPerWeek     Float     @default(0)
+  sleepInNightsPerWeek     Float     @default(0)
+  wakingNightHoursPerWeek  Float     @default(0)
+  notes                    String?
+  createdAt                DateTime  @default(now())
+  updatedAt                DateTime  @updatedAt
+  createdById              String?
+  updatedById              String?
+  deletedAt                DateTime?
+  deletedById              String?
+
+  tenant                   Tenant    @relation(fields: [tenantId], references: [id])
+  branch                   Branch    @relation(fields: [branchId], references: [id])
+  scheme                   Scheme?   @relation(fields: [schemeId], references: [id], onDelete: SetNull)
+  resident                 Resident? @relation(fields: [residentId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, branchId])
+  @@index([schemeId])
+  @@index([residentId])
 }
 
 // ----------------------------------------------------------------------------

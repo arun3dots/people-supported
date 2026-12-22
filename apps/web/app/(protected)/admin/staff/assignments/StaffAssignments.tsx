@@ -16,7 +16,10 @@ import { ShiftRequirementsCard } from "./components/ShiftRequirementsCard";
 import { StaffMembersTable, StaffMemberRow } from "./components/StaffMembersTable";
 import { AssignResidentModal, SelectedResidentItem } from "./components/AssignResidentModal";
 import { ReviewResidentAssignmentModal } from "./components/ReviewResidentAssignmentModal";
-import { ShiftDialog } from "../rota/components/ShiftDialog";
+import {
+  UnifiedShiftSlotModal,
+  type UnifiedShiftEditorPrefill,
+} from "../rota/components/UnifiedShiftSlotModal";
 import { useGetWingsQuery } from "../../../../../lib/queries/facility";
 import { useGetStaffQuery } from "../../../../../lib/queries/staff";
 import { useAssignCarerMutation, useGetResidentsQuery } from "../../../../../lib/queries/residents";
@@ -31,7 +34,8 @@ export function StaffAssignments({ onBackToPlanner }: StaffAssignmentsProps) {
   const router = useRouter();
   const [selectedShift, setSelectedShift] = useState("morning");
   const [isShiftDialogOpen, setIsShiftDialogOpen] = useState(false);
-  const [editingShiftData, setEditingShiftData] = useState<unknown>(null);
+  const [shiftPrefill, setShiftPrefill] =
+    useState<UnifiedShiftEditorPrefill | null>(null);
 
   // Flow State
   const [activeStepStaff, setActiveStepStaff] = useState<StaffMemberRow | null>(null);
@@ -39,9 +43,6 @@ export function StaffAssignments({ onBackToPlanner }: StaffAssignmentsProps) {
   const [isReviewModalOpen, setIsReviewModalOpen] = useState(false);
   const [pendingSelection, setPendingSelection] = useState<SelectedResidentItem[]>([]);
 
-  // The Unit hierarchy level was removed in favor of Branch; the rota's
-  // unit-based shift filter (ShiftDialog) is stale until that's rebuilt.
-  const units = [] as never[];
   const { data: wings = [] } = useGetWingsQuery();
   const { data: staffList = [] } = useGetStaffQuery();
   const { data: rawResidents = [] } = useGetResidentsQuery();
@@ -62,14 +63,12 @@ export function StaffAssignments({ onBackToPlanner }: StaffAssignmentsProps) {
   };
 
   const handleOpenNewShiftDialog = () => {
-    setEditingShiftData(null);
+    setShiftPrefill(null);
     setIsShiftDialogOpen(true);
   };
 
   const handleOpenShiftDialogForStaff = (staff: StaffMemberRow) => {
-    setEditingShiftData({
-      assignments: [{ userId: staff.id }],
-    });
+    setShiftPrefill({ staffId: staff.id });
     setIsShiftDialogOpen(true);
   };
 
@@ -225,14 +224,13 @@ export function StaffAssignments({ onBackToPlanner }: StaffAssignmentsProps) {
       />
 
       {/* MODALS */}
-      {/* Shift Dialog */}
-      <ShiftDialog
-        isOpen={isShiftDialogOpen}
-        onClose={() => setIsShiftDialogOpen(false)}
-        shift={editingShiftData}
-        units={units}
+      <UnifiedShiftSlotModal
+        open={isShiftDialogOpen}
+        onOpenChange={setIsShiftDialogOpen}
+        prefill={shiftPrefill}
         wings={wings}
-        staff={staffList}
+        staffList={staffList}
+        residents={residents}
       />
 
       {/* Step 2 Modal: Assign Resident to Staff */}

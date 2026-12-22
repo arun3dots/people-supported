@@ -19,6 +19,7 @@ import { CarePlanModule } from './care-plan/care-plan.module';
 import { StorageModule } from './storage/storage.module';
 import { DashboardModule } from './dashboard/dashboard.module';
 import { AuditModule } from './audit/audit.module';
+import { RotaReadModule } from './rota-read/rota-read.module';
 import { ShiftsModule } from './shifts/shifts.module';
 import { RiskModule } from './risk/risk.module';
 import { NotificationsModule } from './notifications/notifications.module';
@@ -65,6 +66,7 @@ import { ReportsModule } from './reports/reports.module';
     StorageModule,
     DashboardModule,
     AuditModule,
+    RotaReadModule,
     ShiftsModule,
     RiskModule,
     NotificationsModule,

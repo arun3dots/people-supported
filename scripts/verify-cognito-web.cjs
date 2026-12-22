@@ -183,6 +183,7 @@ async function main() {
     };
     console.log("==> 3/6 Building workspace packages & applying migrations...");
     npmSync("packages/schema", dbEnv, "run", "build");
+    npmSync("packages/rota-engine", dbEnv, "run", "build");
     npmSync("packages/auth-access-sdk", dbEnv, "run", "build");
     npmSync("packages/endpoints", dbEnv, "run", "build");
     npmSync("packages/db", dbEnv, "run", "build");

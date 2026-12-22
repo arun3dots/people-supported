@@ -21,6 +21,10 @@ export type Wing = {
   totalRooms: number;
   totalBeds: number;
   status: string;
+  careSettingOverride?: "SupportedLiving" | "ResidentialCare" | "NursingCare" | null;
+  latitude?: number | null;
+  longitude?: number | null;
+  geofenceRadiusMeters?: number | null;
   createdAt: string;
   updatedAt: string;
   staff?: FacilityStaff[];
@@ -49,6 +53,10 @@ export type Room = {
   totalBeds: number;
   occupiedBeds: number;
   status: string;
+  careSettingOverride?: "SupportedLiving" | "ResidentialCare" | "NursingCare" | null;
+  latitude?: number | null;
+  longitude?: number | null;
+  geofenceRadiusMeters?: number | null;
   createdAt: string;
   updatedAt: string;
   staff?: FacilityStaff[];
@@ -171,6 +179,10 @@ export type PropertyItem = {
   status: string;
   branchId: string;
   branchName?: string;
+  careSettingOverride?: "SupportedLiving" | "ResidentialCare" | "NursingCare" | null;
+  latitude?: number | null;
+  longitude?: number | null;
+  geofenceRadiusMeters?: number | null;
   schemeId?: string | null;
   scheme?: {
     id: string;

@@ -1,7 +1,8 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { prisma } from '@repo/db';
 import { NotificationsService } from '../notifications/notifications.service';
+import { RotaReadFacade } from '../rota-read/rota-read.facade';
 import { formatPseudonymizedResident } from '../common/utils/pseudonymize.util';
 
 interface TaskGroupItem {
@@ -16,34 +17,32 @@ interface TaskGroupItem {
 export class TaskAlertWorker {
   private readonly logger = new Logger(TaskAlertWorker.name);
 
-  constructor(private readonly notificationsService: NotificationsService) {}
+  constructor(
+    private readonly notificationsService: NotificationsService,
+    @Optional()
+    private readonly rotaRead: RotaReadFacade = new RotaReadFacade(),
+  ) {}
 
   private async getStaffForTask(tenantId: string, residentId: string) {
-    const directStaff = await prisma.user.findMany({
-      where: {
-        tenantId,
-        assignedResidents: { some: { id: residentId } },
-        isActive: true,
-      },
-      select: { id: true },
-    });
-
-    const now = new Date();
-    const activeShifts = await prisma.shiftAssignment.findMany({
-      where: {
-        shift: {
+    const [directStaff, onShiftStaffIds] = await Promise.all([
+      prisma.user.findMany({
+        where: {
           tenantId,
-          startTime: { lte: now },
-          endTime: { gte: now },
+          assignedResidents: { some: { id: residentId } },
+          isActive: true,
         },
-        assignedResidentIds: { has: residentId },
-      },
-      select: { userId: true },
-    });
+        select: { id: true },
+      }),
+      this.rotaRead.getActiveOnShiftUserIds(tenantId, {
+        at: new Date(),
+        residentId,
+        fallbackToBranchStaff: false,
+      }),
+    ]);
 
     const staffIds = new Set([
       ...directStaff.map((s) => s.id),
-      ...activeShifts.map((s) => s.userId),
+      ...onShiftStaffIds,
     ]);
 
     return Array.from(staffIds);

@@ -1,7 +1,7 @@
 "use client";
 
 import React from "react";
-import { format } from "date-fns";
+import { toUkDateKey } from "@repo/rota-engine";
 import { Calendar, CheckCircle2, Clock, Download, Edit2, Home, Plus, User } from "lucide-react";
 import {
   Badge, Button, Card, Dialog, DialogContent,
@@ -11,11 +11,13 @@ import type { PropertyItem, SchemeItem } from "../../../../../../lib/types/facil
 import type { Resident } from "../../../../../../lib/types/resident";
 import type { Shift } from "../../../../../../lib/types/shifts";
 import {
+  getCareBlockAppearance,
   getShiftAssignedResidentIds,
   getShiftDateStr,
   getShiftPlannedHours,
   resolveShiftLocation,
 } from "./rotaDataUtils";
+import { formatShiftUkTimeRange } from "./rotaWorkspaceUtils";
 
 interface ShiftDetailsModalProps {
   open: boolean;
@@ -28,6 +30,7 @@ interface ShiftDetailsModalProps {
   schemes?: SchemeItem[];
   properties?: PropertyItem[];
   isLocked?: boolean;
+  canWrite?: boolean;
   onEditShift: (shift: Shift) => void;
   onAddAnotherShift?: (shift: Shift) => void;
 }
@@ -43,15 +46,17 @@ export function ShiftDetailsModal({
   schemes = [],
   properties = [],
   isLocked = false,
+  canWrite = true,
   onEditShift,
   onAddAnotherShift,
 }: ShiftDetailsModalProps): React.JSX.Element {
   if (!shift) return <></>;
 
-  const careType = shift.careType || "Shared Care (Core Support)";
+  const careType = shift.careType || shift.shiftCategory || "Shared Care (Core Support)";
+  const appearance = getCareBlockAppearance(careType);
   const computedWindow =
     shift.startTime && shift.endTime
-      ? `${format(new Date(shift.startTime), "HH:mm")} - ${format(new Date(shift.endTime), "HH:mm")}`
+      ? formatShiftUkTimeRange(shift.startTime, shift.endTime)
       : "Not specified";
   const windowLabel =
     shift.shiftWindow || shift.timingFormatted || computedWindow;
@@ -68,37 +73,24 @@ export function ShiftDetailsModal({
     .map((id) => residents.find((r) => r.id === id))
     .filter((r): r is Resident => Boolean(r));
 
-  const is1to1 = careType.includes("1:1");
-  const is2to1 = careType.includes("2:1");
-  const isSleepIn = careType.includes("Sleep-in");
-  const isWakingNight = careType.includes("Waking Night");
-
   const careState: "success" | "warning" | "danger" | "info" | "inactive" =
-    is2to1
+    appearance.shortLabel === "2:1" || appearance.shortLabel === "Nursing"
       ? "info"
-      : is1to1
+      : appearance.shortLabel === "1:1"
         ? "success"
-        : isSleepIn
+        : appearance.isSleepIn
           ? "warning"
-          : isWakingNight
+          : appearance.isNight
             ? "danger"
             : "inactive";
 
-  const shortCareLabel = is2to1
-    ? "2:1"
-    : is1to1
-      ? "1:1"
-      : isSleepIn
-        ? "Sleep-in"
-        : isWakingNight
-          ? "Night"
-          : "Shared";
+  const shortCareLabel = appearance.shortLabel;
 
   const locationSummary = [propertyName || "Unassigned Property", schemeName]
     .filter(Boolean)
     .join(" · ");
 
-  const todayStr = new Date().toISOString().split("T")[0] ?? "";
+  const todayStr = toUkDateKey(new Date());
   const shiftDateStr = getShiftDateStr(shift);
   const isPastShift =
     (shiftDateStr ? shiftDateStr < todayStr : false) ||
@@ -280,7 +272,7 @@ export function ShiftDetailsModal({
 
         <DialogFooter className="pt-3 border-t border-slate-100 flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-2">
           <div>
-            {!isPastShift && !isLocked && !careType.includes("Off") && onAddAnotherShift && (
+            {!isPastShift && !isLocked && canWrite && !appearance.isOff && onAddAnotherShift && (
               <Button
                 variant="outline"
                 size="sm"
@@ -315,7 +307,7 @@ export function ShiftDetailsModal({
             >
               Close
             </Button>
-            {!isPastShift && !isLocked && (
+            {!isPastShift && !isLocked && canWrite && (
               <Button
                 variant="primary"
                 size="default"

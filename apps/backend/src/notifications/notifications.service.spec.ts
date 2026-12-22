@@ -14,6 +14,7 @@ jest.mock('@repo/db', () => ({
     },
     user: {
       findMany: jest.fn(),
+      findUnique: jest.fn(),
     },
     shiftAssignment: {
       findMany: jest.fn(),
@@ -50,6 +51,15 @@ describe('NotificationsService', () => {
       }),
     );
     (prisma.user.findMany as jest.Mock).mockResolvedValue([]);
+    (prisma.user.findUnique as jest.Mock).mockResolvedValue({
+      id: 'mgr-1',
+      email: 'mgr@care.co.uk',
+      isActive: true,
+      notificationPreference: null,
+      pushSubscriptions: [],
+      deviceTokens: [],
+      profile: null,
+    });
     (prisma.shiftAssignment.findMany as jest.Mock).mockResolvedValue([]);
   });
 
@@ -166,8 +176,8 @@ describe('NotificationsService', () => {
         expect.objectContaining({
           data: expect.objectContaining({
             tenantId: 'tenant-1',
-            recipientId: 'mgr-1',
-            category: 'CLINICAL',
+            recipient: { connect: { id: 'mgr-1' } },
+            category: 'CARE_PLAN',
             priority: 'Medium',
           }),
         }),

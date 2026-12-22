@@ -1,7 +1,8 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { prisma } from '@repo/db';
 import { NotificationsService } from '../notifications/notifications.service';
+import { RotaReadFacade } from '../rota-read/rota-read.facade';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -9,7 +10,11 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 export class MatrixComplianceAlertWorker {
   private readonly logger = new Logger(MatrixComplianceAlertWorker.name);
 
-  constructor(private readonly notificationsService: NotificationsService) {}
+  constructor(
+    private readonly notificationsService: NotificationsService,
+    @Optional()
+    private readonly rotaRead: RotaReadFacade = new RotaReadFacade(),
+  ) {}
 
   private resolveEscalationMilestone(
     targetDate: Date,
@@ -213,80 +218,51 @@ export class MatrixComplianceAlertWorker {
   }
 
   /**
-   * Matrix ROT-004: Staffing below minimum (Shift below safe staffing ratio)
+   * Matrix ROT-004: Staffing below minimum (Shift below safe staffing ratio or unfilled mandatory/RN slots)
    */
   async checkStaffingBelowMinimum(now: Date = new Date()): Promise<void> {
-    const in24Hours = new Date(now.getTime() + DAY_MS);
-    const maxResidentsPerStaff = Number(process.env.SAFE_STAFFING_RATIO || 6);
+    const { understaffedShifts } =
+      await this.rotaRead.getRotaComplianceMonitoring(now);
 
-    const shifts = await prisma.shift.findMany({
-      where: {
-        status: 'Published',
-        deletedAt: null,
-        startTime: { lte: in24Hours },
-        endTime: { gte: now },
-      },
-      include: {
-        type: true,
-        assignments: { where: { deletedAt: null } },
-      },
-    });
-
-    for (const shift of shifts) {
-      const staffCount = shift.assignments.length;
-      const uniqueResidents = new Set(
-        shift.assignments.flatMap((a) => a.assignedResidentIds),
-      ).size;
-
-      const isUnderstaffed =
-        staffCount === 0 ||
-        (uniqueResidents > 0 &&
-          uniqueResidents / staffCount > maxResidentsPerStaff);
-
-      if (isUnderstaffed) {
-        await this.notificationsService.triggerMatrixAlert('ROT-004', {
-          tenantId: shift.tenantId,
-          branchId: shift.branchId,
-          title: `STAFFING BELOW MINIMUM: ${shift.type?.name || 'Shift'}`,
-          message: `Shift on ${shift.startTime.toLocaleDateString('en-GB')} (${shift.type?.name || 'Rota'}) has ${staffCount} assigned staff for ${uniqueResidents} residents — below safe staffing ratio.`,
-          actionUrl: `/admin/shifts`,
-          dedupeKey: `rot-004-${shift.id}`,
-          dedupeWindowHours: 24,
-          metadata: { shiftId: shift.id, staffCount, uniqueResidents },
-        });
-      }
+    for (const item of understaffedShifts) {
+      await this.notificationsService.triggerMatrixAlert('ROT-004', {
+        tenantId: item.tenantId,
+        branchId: item.branchId,
+        title: `STAFFING BELOW MINIMUM: ${item.shiftTypeName}`,
+        message: `Shift on ${item.startTime.toLocaleDateString('en-GB')} (${item.shiftTypeName}) has ${item.reason}.`,
+        actionUrl: '/admin/staff/rota',
+        dedupeKey: `rot-004-${item.shiftId}`,
+        dedupeWindowHours: 24,
+        metadata: {
+          shiftId: item.shiftId,
+          staffCount: item.staffCount,
+          requiredHeadcount: item.requiredHeadcount,
+          uniqueResidents: item.uniqueResidents,
+          unfilledMandatorySlots: item.unfilledMandatorySlots,
+          missingRnSlots: item.missingRnSlots,
+        },
+      });
     }
   }
 
   /**
-   * Matrix ROT-001: Shift unconfirmed (24 hrs before shift, staff not confirmed)
+   * Matrix ROT-001: Shift unconfirmed (24 hrs before shift, Draft shift not published)
    */
   async checkUnconfirmedShifts(now: Date = new Date()): Promise<void> {
-    const in24Hours = new Date(now.getTime() + DAY_MS);
-    const shifts = await prisma.shift.findMany({
-      where: {
-        status: 'Draft',
-        deletedAt: null,
-        startTime: { gte: now, lte: in24Hours },
-      },
-      include: {
-        type: true,
-        assignments: { where: { deletedAt: null } },
-      },
-    });
+    const { unconfirmedDraftShifts } =
+      await this.rotaRead.getRotaComplianceMonitoring(now);
 
-    for (const shift of shifts) {
-      const staffIds = shift.assignments.map((a) => a.userId);
+    for (const item of unconfirmedDraftShifts) {
       await this.notificationsService.triggerMatrixAlert('ROT-001', {
-        tenantId: shift.tenantId,
-        branchId: shift.branchId,
-        explicitRecipientIds: staffIds,
-        title: `SHIFT UNCONFIRMED (<24 HRS): ${shift.type?.name || 'Shift'}`,
-        message: `Shift starting ${shift.startTime.toLocaleString('en-GB', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })} remains unconfirmed with <24 hours remaining.`,
-        actionUrl: `/admin/shifts`,
-        dedupeKey: `rot-001-${shift.id}`,
+        tenantId: item.tenantId,
+        branchId: item.branchId,
+        explicitRecipientIds: item.staffIds,
+        title: `SHIFT UNCONFIRMED (<24 HRS): ${item.shiftTypeName}`,
+        message: `Shift starting ${item.startTime.toLocaleString('en-GB', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })} remains unconfirmed with <24 hours remaining.`,
+        actionUrl: '/admin/staff/rota',
+        dedupeKey: `rot-001-${item.shiftId}`,
         dedupeWindowHours: 24,
-        metadata: { shiftId: shift.id },
+        metadata: { shiftId: item.shiftId },
       });
     }
   }

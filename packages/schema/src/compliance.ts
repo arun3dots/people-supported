@@ -29,6 +29,10 @@ const baseRtwSchema = z.object({
   verifierName: z.string().optional(),
   expiryDate: z.string().or(z.date()).optional().nullable(),
   workRestrictions: z.string().optional().nullable(),
+  maxHoursPerWeek: z.preprocess(
+    (v) => (v === "" ? null : v),
+    z.coerce.number().min(0).max(168).optional().nullable(),
+  ),
   documentUrl: z.string().url().optional().nullable(),
 });
 

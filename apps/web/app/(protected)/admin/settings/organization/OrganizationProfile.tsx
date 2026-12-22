@@ -16,6 +16,7 @@ import { OrgBrandingCard } from "./components/OrgBrandingCard";
 import { OrgSummaryCard } from "./components/OrgSummaryCard";
 import { OrgDocumentsCard } from "./components/OrgDocumentsCard";
 import { OrganizationEditForm } from "./components/OrganizationEditForm";
+import { BranchCareSettingCard } from "./components/BranchCareSettingCard";
 
 export function OrganizationProfile() {
   const { data: profile, isLoading: isFetching } =
@@ -105,6 +106,9 @@ export function OrganizationProfile() {
             status={profile?.status ?? null}
             packageName={profile?.package?.name ?? null}
           />
+
+          {/* ─── Branch Care Setting & Geofence ─── */}
+          <BranchCareSettingCard />
 
           {/* ─── Documents ─── */}
           {/* <OrgDocumentsCard /> */}

@@ -1,7 +1,5 @@
-import type {
-  PropertyItem,
-  SchemeItem,
-} from "../../../../../../lib/types/facility";
+import { toUkDateKey } from "@repo/rota-engine";
+import type { PropertyItem, SchemeItem } from "../../../../../../lib/types/facility";
 import type { Resident } from "../../../../../../lib/types/resident";
 import type { Shift } from "../../../../../../lib/types/shifts";
 import type { StaffMember } from "../../../../../../lib/types/staff";
@@ -34,13 +32,17 @@ export function roundHours(hours: number): number {
 }
 
 export function getShiftDateStr(shift: Shift): string {
-  const start = new Date(shift.startTime);
-  if (Number.isNaN(start.getTime())) return "";
-  return start.toISOString().split("T")[0] ?? "";
+  try {
+    return toUkDateKey(shift.startTime);
+  } catch {
+    return "";
+  }
 }
 
 export function getShiftPlannedHours(shift: Shift): number {
-  if (shift.careType?.includes("Off")) return 0;
+  if (shift.careType?.includes("Off") || shift.shiftCategory === "OffRestDay") {
+    return 0;
+  }
   if (typeof shift.durationHours === "number" && Number.isFinite(shift.durationHours)) {
     return Math.max(0, roundHours(shift.durationHours));
   }
@@ -80,8 +82,16 @@ export function getShiftDeliveredHours(shift: Shift): number {
 
 export function getShiftAssignedResidentIds(shift: Shift): string[] {
   const ids = new Set<string>();
-  shift.assignments?.forEach((assignment) => {
-    assignment.assignedResidentIds?.forEach((id) => {
+  shift.targetResidentIds?.forEach((id) => {
+    if (id) ids.add(id);
+  });
+  shift.slots?.forEach((sl) => {
+    sl.assignedResidentIds?.forEach((id) => {
+      if (id) ids.add(id);
+    });
+  });
+  shift.assignments?.forEach((a) => {
+    a.assignedResidentIds?.forEach((id) => {
       if (id) ids.add(id);
     });
   });
@@ -253,44 +263,32 @@ export function computeRotaMetrics(
 }
 
 export function getCareTypeBreakdown(shifts: Shift[]): CareTypeBreakdown {
-  let sharedHours = 0;
-  let oneToOneHours = 0;
-  let twoToOneHours = 0;
-  let sleepInHours = 0;
-  let wakingNightHours = 0;
+  let shared = 0, oneToOne = 0, twoToOne = 0, sleepIn = 0, wakingNight = 0;
 
   shifts.forEach((shift) => {
     const hours = getShiftPlannedHours(shift);
     if (hours <= 0) return;
-    const careType = shift.careType || "Shared Care (Core Support)";
-    if (careType.includes("2:1")) {
-      twoToOneHours += hours;
-    } else if (careType.includes("1:1")) {
-      oneToOneHours += hours;
-    } else if (careType.includes("Sleep-in")) {
-      sleepInHours += hours;
-    } else if (careType.includes("Waking Night")) {
-      wakingNightHours += hours;
-    } else {
-      sharedHours += hours;
-    }
+    const careType = shift.careType || shift.shiftCategory || "SharedCore";
+    if (careType === "TwoToOne" || careType.includes("2:1")) twoToOne += hours;
+    else if (careType === "OneToOne" || careType.includes("1:1")) oneToOne += hours;
+    else if (careType === "SleepIn" || careType.includes("Sleep-in")) sleepIn += hours;
+    else if (careType === "WakingNight" || careType.includes("Waking Night")) wakingNight += hours;
+    else shared += hours;
   });
 
-  const roundedShared = roundHours(sharedHours);
-  const roundedOneToOne = roundHours(oneToOneHours);
-  const roundedTwoToOne = roundHours(twoToOneHours);
-  const roundedSleepIn = roundHours(sleepInHours);
-  const roundedWakingNight = roundHours(wakingNightHours);
+  const sharedHours = roundHours(shared);
+  const oneToOneHours = roundHours(oneToOne);
+  const twoToOneHours = roundHours(twoToOne);
+  const sleepInHours = roundHours(sleepIn);
+  const wakingNightHours = roundHours(wakingNight);
 
   return {
-    totalHours: roundHours(
-      roundedShared + roundedOneToOne + roundedTwoToOne + roundedSleepIn + roundedWakingNight,
-    ),
-    sharedHours: roundedShared,
-    oneToOneHours: roundedOneToOne,
-    twoToOneHours: roundedTwoToOne,
-    sleepInHours: roundedSleepIn,
-    wakingNightHours: roundedWakingNight,
+    totalHours: roundHours(sharedHours + oneToOneHours + twoToOneHours + sleepInHours + wakingNightHours),
+    sharedHours,
+    oneToOneHours,
+    twoToOneHours,
+    sleepInHours,
+    wakingNightHours,
   };
 }
 
@@ -308,14 +306,16 @@ export function getCareBlockAppearance(
   residentCount = 0,
 ): CareBlockAppearance {
   const cType = careType || "Shared Care (Core Support)";
-  const isSleepIn = cType.includes("Sleep-in");
-  const isNight = cType.includes("Waking Night");
-  const isOff = cType.includes("Off");
+  const isSleepIn = cType === "SleepIn" || cType.includes("Sleep-in");
+  const isNight = cType === "WakingNight" || cType.includes("Waking Night");
+  const isOff = cType === "OffRestDay" || cType.includes("Off");
+  const isTwoToOne = cType === "TwoToOne" || cType.includes("2:1");
+  const isOneToOne = cType === "OneToOne" || cType.includes("1:1");
 
-  if (cType.includes("2:1")) {
+  if (isTwoToOne) {
     return { cellClassName: "bg-indigo-50 text-indigo-900 border border-indigo-200/70 hover:bg-indigo-100/70", shortLabel: "2:1", subLabel: "2:1 Support", isSleepIn, isNight, isOff };
   }
-  if (cType.includes("1:1")) {
+  if (isOneToOne) {
     return { cellClassName: "bg-emerald-50 text-emerald-900 border border-emerald-200/70 hover:bg-emerald-100/70", shortLabel: "1:1", subLabel: "1:1 Support", isSleepIn, isNight, isOff };
   }
   if (isSleepIn) {
@@ -326,6 +326,12 @@ export function getCareBlockAppearance(
   }
   if (isOff) {
     return { cellClassName: "bg-slate-100/80 text-slate-500 border border-slate-200/60 hover:bg-slate-100", shortLabel: "Off", subLabel: "Rest Day", isSleepIn, isNight, isOff };
+  }
+  if (cType === "NursingFloor") {
+    return { cellClassName: "bg-indigo-50 text-indigo-900 border border-indigo-200/70 hover:bg-indigo-100/70", shortLabel: "Nursing", subLabel: "Nursing Floor", isSleepIn, isNight, isOff };
+  }
+  if (cType === "ResidentialFloor") {
+    return { cellClassName: "bg-sky-50 text-sky-900 border border-sky-200/70 hover:bg-sky-100/70", shortLabel: "Floor", subLabel: "Residential Floor", isSleepIn, isNight, isOff };
   }
 
   return {

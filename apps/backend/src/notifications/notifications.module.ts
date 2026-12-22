@@ -9,8 +9,10 @@ import { AwsSnsProvider } from './providers/aws-sns.provider';
 import { FcmProvider } from './providers/fcm.provider';
 import { WebPushProvider } from './providers/web-push.provider';
 import { NotificationsController } from './notifications.controller';
+import { RotaReadModule } from '../rota-read/rota-read.module';
 
 @Module({
+  imports: [RotaReadModule],
   controllers: [NotificationsController],
   providers: [
     NotificationsService,

@@ -1,7 +1,8 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { prisma, Prisma } from '@repo/db';
 import { formatCsv } from '../common/utils/csv.util';
 import { ReportCsvResponseDTO } from '@repo/schema';
+import { RotaReadFacade } from '../rota-read/rota-read.facade';
 import {
   exportCarePlansCsv,
   exportCqcComplianceCsv,
@@ -30,6 +31,11 @@ type ResidentWithRelations = Prisma.ResidentGetPayload<{
 @Injectable()
 export class ReportsService {
   private readonly logger = new Logger(ReportsService.name);
+
+  constructor(
+    @Optional()
+    private readonly rotaRead: RotaReadFacade = new RotaReadFacade(),
+  ) {}
 
   /**
    * Generates RM-02 Incident & Accident Log CSV export.
@@ -385,7 +391,7 @@ export class ReportsService {
     tenantId: string,
     branchId?: string,
   ): Promise<ReportCsvResponseDTO> {
-    return exportShiftsCsv(tenantId, branchId);
+    return exportShiftsCsv(tenantId, branchId, this.rotaRead);
   }
 
   exportCqcComplianceCsv(

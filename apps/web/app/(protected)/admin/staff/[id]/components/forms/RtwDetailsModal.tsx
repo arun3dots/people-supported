@@ -38,7 +38,17 @@ export function RtwDetailsModal({
 
   if (!data) return null;
 
-  const DetailItem = ({ label, value, icon: Icon, mono = false }: { label: string; value?: string | null; icon?: any; mono?: boolean }) => {
+  const DetailItem = ({
+    label,
+    value,
+    icon: Icon,
+    mono = false,
+  }: {
+    label: string;
+    value?: string | null;
+    icon?: React.ComponentType<{ className?: string }>;
+    mono?: boolean;
+  }) => {
     if (!value) return null;
     return (
       <div className="flex flex-col space-y-1 py-3 border-b border-border/50 last:border-0">
@@ -125,6 +135,16 @@ export function RtwDetailsModal({
               icon={Calendar}
             />
           </div>
+
+          {data.maxHoursPerWeek != null && (
+            <div className="col-span-2">
+              <DetailItem
+                label="Visa Weekly Hour Cap"
+                value={`${data.maxHoursPerWeek} hours / week (Hard-enforced in Rota)`}
+                icon={AlertCircle}
+              />
+            </div>
+          )}
 
           {data.workRestrictions && (
             <div className="col-span-2">

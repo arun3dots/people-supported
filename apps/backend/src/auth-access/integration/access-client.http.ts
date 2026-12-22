@@ -56,15 +56,27 @@ export function applySupportedLivingPermissions(
   user: AuthenticatedUser,
   granted: string[],
 ) {
-  const has = (action: string) => granted.includes(`riskAssessments.${action}`);
+  const hasRisk = (action: string) =>
+    granted.includes(`riskAssessments.${action}`);
+  const hasRota = (action: string) => granted.includes(`rota.${action}`);
   user.permissions = {
     ...(user.permissions ?? EMPTY_ROLE_PERMISSIONS),
     riskAssessments: {
-      read: has('read'),
-      write: has('write'),
-      delete: has('delete'),
-      approve: has('approve'),
-      manageTemplates: has('manageTemplates'),
+      read: hasRisk('read'),
+      write: hasRisk('write'),
+      delete: hasRisk('delete'),
+      approve: hasRisk('approve'),
+      manageTemplates: hasRisk('manageTemplates'),
+    },
+    rota: {
+      read: hasRota('read'),
+      write: hasRota('write'),
+      publish: hasRota('publish'),
+      delete: hasRota('delete'),
+      overrideCompliance: hasRota('overrideCompliance'),
+      manageRequests: hasRota('manageRequests'),
+      manageAgency: hasRota('manageAgency'),
+      managePolicy: hasRota('managePolicy'),
     },
   };
 }

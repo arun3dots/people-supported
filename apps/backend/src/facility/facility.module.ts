@@ -6,9 +6,10 @@ import { BedService } from './services/bed.service';
 import { SchemeService } from './services/scheme.service';
 import { PropertyService } from './services/property.service';
 import { AuditModule } from '../audit/audit.module';
+import { RotaReadModule } from '../rota-read/rota-read.module';
 
 @Module({
-  imports: [AuditModule],
+  imports: [AuditModule, RotaReadModule],
   controllers: [FacilityController],
   providers: [
     WingService,

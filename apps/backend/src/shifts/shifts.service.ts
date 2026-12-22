@@ -1,22 +1,38 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
+import type {
+  CreateShiftAssignmentDTO,
+  CreateShiftScheduleDTO,
+  CreateShiftTypeDTO,
+  EndShiftDTO,
+  StaffAllocationResponseDTO,
+  StartShiftDTO,
+  UpdateShiftScheduleDTO,
+} from '@repo/schema';
+import type { AuthenticatedUser } from '../common/interfaces/request.interface';
 import { AuditService } from '../audit/audit.service';
-import {
-  CreateShiftDto,
-  CreateShiftTypeDto,
-  UpdateShiftDto,
-  CreateShiftAssignmentDto,
-} from './dto/shifts.dto';
+import { RotaReadFacade } from '../rota-read/rota-read.facade';
 import { ShiftCrudService } from './services/shift-crud.service';
+import { ShiftSlotService } from './services/shift-slot.service';
+import { ShiftTypeService } from './services/shift-type.service';
 import { ShiftExecutionService } from './services/shift-execution.service';
 import { ShiftQueryService } from './services/shift-query.service';
 import { ShiftNotificationService } from './services/shift-notification.service';
 import { StaffAllocationService } from './services/staff-allocation.service';
-import type { StaffAllocationResponseDTO } from '@repo/schema';
-import { Optional } from '@nestjs/common';
+import { RotaPolicyService } from './services/rota-policy.service';
+import { RotaComplianceService } from './services/rota-compliance.service';
+import { SafeStaffingService } from './services/safe-staffing.service';
+import { RotaPeriodService } from './services/rota-period.service';
+
+function toActor(actorOrId: AuthenticatedUser | string): AuthenticatedUser {
+  if (typeof actorOrId !== 'string') return actorOrId;
+  return { userId: actorOrId, email: '', roleName: 'Admin' };
+}
 
 @Injectable()
 export class ShiftsService {
+  private readonly typeService: ShiftTypeService;
   private readonly crud: ShiftCrudService;
+  private readonly slotService: ShiftSlotService;
   private readonly execution: ShiftExecutionService;
   private readonly query: ShiftQueryService;
   private readonly allocation: StaffAllocationService;
@@ -24,99 +40,141 @@ export class ShiftsService {
   constructor(
     private readonly auditService: AuditService,
     @Optional() private readonly notificationService?: ShiftNotificationService,
+    @Optional() typeService?: ShiftTypeService,
+    @Optional() crud?: ShiftCrudService,
+    @Optional() slotService?: ShiftSlotService,
+    @Optional() execution?: ShiftExecutionService,
+    @Optional() query?: ShiftQueryService,
+    @Optional() allocation?: StaffAllocationService,
+    @Optional() rotaRead?: RotaReadFacade,
   ) {
-    this.crud = new ShiftCrudService(auditService, notificationService);
-    this.execution = new ShiftExecutionService(auditService);
-    this.query = new ShiftQueryService();
-    this.allocation = new StaffAllocationService();
+    const policy = new RotaPolicyService(auditService);
+    const compliance = new RotaComplianceService(policy, auditService);
+    const safeStaffing = new SafeStaffingService(policy, auditService);
+    const period = new RotaPeriodService(
+      policy,
+      safeStaffing,
+      auditService,
+      notificationService,
+    );
+
+    this.typeService = typeService ?? new ShiftTypeService(auditService);
+    this.crud =
+      crud ??
+      new ShiftCrudService(
+        compliance,
+        period,
+        auditService,
+        notificationService,
+      );
+    this.slotService =
+      slotService ??
+      new ShiftSlotService(
+        compliance,
+        period,
+        auditService,
+        notificationService,
+      );
+    this.execution =
+      execution ?? new ShiftExecutionService(auditService, policy);
+    this.query = query ?? new ShiftQueryService();
+    this.allocation =
+      allocation ??
+      new StaffAllocationService(rotaRead ?? new RotaReadFacade());
   }
 
   // --- Shift Types ---
 
-  async createType(
-    data: CreateShiftTypeDto,
+  createType(
+    data: CreateShiftTypeDTO,
     tenantId: string,
     branchId: string,
     userId: string,
   ): Promise<unknown> {
-    return this.crud.createType(data, tenantId, branchId, userId);
+    return this.typeService.createType(data, tenantId, branchId, userId);
   }
 
-  async findAllTypes(tenantId: string): Promise<unknown[]> {
-    return this.crud.findAllTypes(tenantId);
+  findAllTypes(tenantId: string, branchId?: string): Promise<unknown[]> {
+    return this.typeService.findAllTypes(tenantId, branchId);
   }
 
-  async updateType(
+  updateType(
     id: string,
-    data: CreateShiftTypeDto,
+    data: Partial<CreateShiftTypeDTO>,
     tenantId: string,
     userId: string,
+    branchId?: string,
   ): Promise<unknown> {
-    return this.crud.updateType(id, data, tenantId, userId);
+    return this.typeService.updateType(id, data, tenantId, userId, branchId);
   }
 
-  async deleteType(
+  deleteType(
     id: string,
     tenantId: string,
     userId: string,
+    branchId?: string,
   ): Promise<void> {
-    return this.crud.deleteType(id, tenantId, userId);
+    return this.typeService.deleteType(id, tenantId, userId, branchId);
   }
 
   // --- Shifts ---
 
-  async create(
-    data: CreateShiftDto,
+  create(
+    data: CreateShiftScheduleDTO,
     tenantId: string,
     branchId: string,
-    userId: string,
+    actorOrId: AuthenticatedUser | string,
   ): Promise<unknown> {
-    return this.crud.create(data, tenantId, branchId, userId);
+    return this.crud.create(data, tenantId, branchId, toActor(actorOrId));
   }
 
-  async findAll(
+  findAll(
     tenantId: string,
     from?: Date,
     to?: Date,
     wingId?: string,
+    branchId?: string,
+    schemeId?: string,
   ): Promise<unknown[]> {
-    return this.crud.findAll(tenantId, from, to, wingId);
+    return this.crud.findAll(tenantId, branchId, from, to, wingId, schemeId);
   }
 
-  async update(
+  update(
     id: string,
-    data: UpdateShiftDto,
+    data: UpdateShiftScheduleDTO,
+    tenantId: string,
+    actorOrId: AuthenticatedUser | string,
+    branchId?: string,
+  ): Promise<unknown> {
+    return this.crud.update(id, data, tenantId, toActor(actorOrId), branchId);
+  }
+
+  delete(
+    id: string,
     tenantId: string,
     userId: string,
-  ): Promise<unknown> {
-    return this.crud.update(id, data, tenantId, userId);
-  }
-
-  async delete(id: string, tenantId: string, userId: string): Promise<void> {
-    return this.crud.delete(id, tenantId, userId);
+    branchId?: string,
+  ): Promise<void> {
+    return this.crud.delete(id, tenantId, userId, branchId);
   }
 
   // --- Assignments ---
 
-  async assignStaff(
-    data: CreateShiftAssignmentDto,
+  assignStaff(
+    data: CreateShiftAssignmentDTO,
     tenantId: string,
-    userId: string,
+    actorOrId: AuthenticatedUser | string,
   ): Promise<unknown> {
-    return this.crud.assignStaff(data, tenantId, userId);
+    return this.slotService.assignStaff(data, tenantId, toActor(actorOrId));
   }
 
-  async unassignStaff(
-    id: string,
-    tenantId: string,
-    userId: string,
-  ): Promise<void> {
-    return this.crud.unassignStaff(id, tenantId, userId);
+  unassignStaff(id: string, tenantId: string, userId: string): Promise<void> {
+    return this.slotService.unassignStaff(id, tenantId, userId);
   }
 
   // --- Personal Rota & Attendance ---
 
-  async findMyShifts(
+  findMyShifts(
     tenantId: string,
     userId: string,
     from?: Date,
@@ -125,30 +183,27 @@ export class ShiftsService {
     return this.query.findMyShifts(tenantId, userId, from, to);
   }
 
-  async findActiveOrNextShift(
+  findActiveOrNextShift(
     tenantId: string,
     userId: string,
-  ): Promise<{
-    active: unknown;
-    next: unknown;
-  }> {
+  ): Promise<{ active: unknown; next: unknown; lastCompleted?: unknown }> {
     return this.query.findActiveOrNextShift(tenantId, userId);
   }
 
-  async startShiftLog(
+  startShiftLog(
     shiftId: string,
     tenantId: string,
     userId: string,
-    notes?: string,
+    input?: string | StartShiftDTO,
   ): Promise<unknown> {
-    return this.execution.startShiftLog(shiftId, tenantId, userId, notes);
+    return this.execution.startShiftLog(shiftId, tenantId, userId, input);
   }
 
-  async endShiftLog(
+  endShiftLog(
     shiftId: string,
     tenantId: string,
     userId: string,
-    handoverNotes?: string,
+    input?: EndShiftDTO | string,
     tasksCompleted?: number,
     tasksTotal?: number,
   ): Promise<unknown> {
@@ -156,13 +211,13 @@ export class ShiftsService {
       shiftId,
       tenantId,
       userId,
-      handoverNotes,
+      input,
       tasksCompleted,
       tasksTotal,
     );
   }
 
-  async updateHandoverNotes(
+  updateHandoverNotes(
     shiftId: string,
     tenantId: string,
     userId: string,
@@ -176,11 +231,11 @@ export class ShiftsService {
     );
   }
 
-  async getShiftLogs(shiftId: string, tenantId: string): Promise<unknown[]> {
+  getShiftLogs(shiftId: string, tenantId: string): Promise<unknown[]> {
     return this.execution.getShiftLogs(shiftId, tenantId);
   }
 
-  async getShiftDetails(
+  getShiftDetails(
     shiftId: string,
     tenantId: string,
     userId: string,
@@ -188,7 +243,7 @@ export class ShiftsService {
     return this.query.getShiftDetails(shiftId, tenantId, userId);
   }
 
-  async getStaffAllocation(
+  getStaffAllocation(
     tenantId: string,
     branchId: string,
     from?: Date,

@@ -1,5 +1,5 @@
+import { vi } from "vitest";
 import { getShiftClockInEligibility } from "./shift-timing";
-import { getUkDateString } from "./uk-date-time";
 
 describe("getShiftClockInEligibility", () => {
   it("returns canClockIn: false when shift is null or missing startTime", () => {
@@ -72,5 +72,52 @@ describe("getShiftClockInEligibility", () => {
     expect(result.canClockIn).toBe(false);
     expect(result.isStarted).toBe(true);
   });
-});
 
+  it("permits clock-in within the Branch early clock-in window and blocks before it", () => {
+    const in10Mins = new Date(Date.now() + 10 * 60 * 1000);
+    const endsLater = new Date(Date.now() + 8 * 60 * 60 * 1000);
+
+    const allowedWith15m = getShiftClockInEligibility(
+      {
+        startTime: in10Mins.toISOString(),
+        endTime: endsLater.toISOString(),
+        status: "Published",
+        isStarted: false,
+      },
+      15,
+    );
+    expect(allowedWith15m.canClockIn).toBe(true);
+    expect(allowedWith15m.isTimeReached).toBe(true);
+
+    const blockedWith5m = getShiftClockInEligibility(
+      {
+        startTime: in10Mins.toISOString(),
+        endTime: endsLater.toISOString(),
+        status: "Published",
+        isStarted: false,
+      },
+      5,
+    );
+    expect(blockedWith5m.canClockIn).toBe(false);
+    expect(blockedWith5m.isTimeReached).toBe(false);
+  });
+
+  it("permits clock-in after midnight for an ongoing overnight shift started yesterday", () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date("2026-07-11T01:30:00.000Z"));
+      const result = getShiftClockInEligibility({
+        startTime: "2026-07-10T21:00:00.000Z",
+        endTime: "2026-07-11T07:00:00.000Z",
+        status: "Published",
+        isStarted: false,
+      });
+
+      expect(result.isToday).toBe(false);
+      expect(result.isEnded).toBe(false);
+      expect(result.canClockIn).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

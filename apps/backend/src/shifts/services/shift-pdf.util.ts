@@ -4,6 +4,14 @@ import PDFDocument from 'pdfkit';
 import { prisma } from '@repo/db';
 import { AuditService } from '../../audit/audit.service';
 
+export interface ShiftPdfHandoverItem {
+  authorName: string;
+  handoverType: string;
+  comment: string;
+  missedTasks: number;
+  createdAt: Date;
+}
+
 export interface ShiftPdfData {
   id: string;
   careType?: string | null;
@@ -14,6 +22,7 @@ export interface ShiftPdfData {
   status: string;
   notes?: string | null;
   handoverNotes?: string | null;
+  handovers?: ShiftPdfHandoverItem[];
   tasks?: unknown;
   locationName?: string;
   assignedStaffNames?: string[];
@@ -35,10 +44,14 @@ export async function exportShiftDetailPdf(
       type: true,
       wing: true,
       handover: true,
+      shiftHandovers: {
+        where: { deletedAt: null },
+        orderBy: { createdAt: 'asc' },
+        include: { authorUser: { select: { fullName: true } } },
+      },
       assignments: {
-        include: {
-          user: { select: { fullName: true } },
-        },
+        where: { deletedAt: null },
+        include: { user: { select: { fullName: true } } },
       },
     },
   });
@@ -69,6 +82,16 @@ export async function exportShiftDetailPdf(
     )
     .filter((n: string | null | undefined): n is string => Boolean(n));
 
+  const handovers: ShiftPdfHandoverItem[] = (shift.shiftHandovers ?? []).map(
+    (h) => ({
+      authorName: h.authorUser?.fullName || 'Staff',
+      handoverType: h.handoverType,
+      comment: h.comment,
+      missedTasks: h.missedTasks,
+      createdAt: h.createdAt,
+    }),
+  );
+
   streamShiftDetailPdf(
     res,
     {
@@ -81,6 +104,7 @@ export async function exportShiftDetailPdf(
       status: shift.status,
       notes: shift.notes,
       handoverNotes: shift.handover?.comment,
+      handovers,
       locationName: shift.wing?.name,
       assignedStaffNames: staffNames,
     },
@@ -100,13 +124,12 @@ export function streamShiftDetailPdf(
   res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
   doc.pipe(res);
 
-  // Title & Header Banner
   doc.rect(40, 40, 515, 60).fill('#4A706A');
   doc.fillColor('#FFFFFF').fontSize(20).font('Helvetica-Bold');
   doc.text('CANTRA CARE — SHIFT DETAIL REPORT', 55, 52);
   doc.fontSize(10).font('Helvetica').fillColor('#E4ECEA');
   doc.text(
-    `Shift ID: ${shift.id} | Generated: ${new Date().toLocaleString()}`,
+    `Shift ID: ${shift.id} | Generated: ${new Date().toLocaleString('en-GB', { timeZone: 'Europe/London' })}`,
     55,
     76,
   );
@@ -114,7 +137,6 @@ export function streamShiftDetailPdf(
   doc.fillColor('#1F2937');
   let y = 120;
 
-  // Key Metadata Table Box
   doc.rect(40, y, 515, 120).strokeColor('#E5E7EB').stroke();
   doc.fontSize(11).font('Helvetica-Bold').fillColor('#4A706A');
   doc.text('SHIFT OVERVIEW', 55, y + 10);
@@ -144,6 +166,7 @@ export function streamShiftDetailPdf(
     day: 'numeric',
     month: 'short',
     year: 'numeric',
+    timeZone: 'Europe/London',
   });
   doc
     .font('Helvetica')
@@ -157,10 +180,12 @@ export function streamShiftDetailPdf(
   const startFormatted = new Date(shift.startTime).toLocaleTimeString('en-GB', {
     hour: '2-digit',
     minute: '2-digit',
+    timeZone: 'Europe/London',
   });
   const endFormatted = new Date(shift.endTime).toLocaleTimeString('en-GB', {
     hour: '2-digit',
     minute: '2-digit',
+    timeZone: 'Europe/London',
   });
   const windowStr = shift.shiftWindow || `${startFormatted} - ${endFormatted}`;
   doc
@@ -192,7 +217,6 @@ export function streamShiftDetailPdf(
 
   y += 140;
 
-  // Assigned Staff Section
   doc.rect(40, y, 515, 60).strokeColor('#E5E7EB').stroke();
   doc.fontSize(11).font('Helvetica-Bold').fillColor('#4A706A');
   doc.text('ASSIGNED STAFF MEMBERS', 55, y + 10);
@@ -205,20 +229,41 @@ export function streamShiftDetailPdf(
 
   y += 80;
 
-  // Handover & Clinical Notes Section
-  doc.rect(40, y, 515, 90).strokeColor('#E5E7EB').stroke();
   doc.fontSize(11).font('Helvetica-Bold').fillColor('#4A706A');
-  doc.text('HANDOVER & SHIFT NOTES', 55, y + 10);
+  doc.text('HANDOVER & CLINICAL NOTES', 55, y);
+  y += 18;
   doc.fontSize(10).font('Helvetica').fillColor('#374151');
-  const notesText =
-    shift.handoverNotes ||
-    shift.notes ||
-    'No handover notes recorded for this shift block.';
-  doc.text(notesText, 55, y + 30, { width: 480, height: 50 });
 
-  y += 110;
+  const multiHandovers = shift.handovers ?? [];
+  if (multiHandovers.length > 0) {
+    for (const h of multiHandovers) {
+      const ts = new Date(h.createdAt).toLocaleString('en-GB', {
+        timeZone: 'Europe/London',
+      });
+      doc
+        .font('Helvetica-Bold')
+        .fillColor('#111827')
+        .text(
+          `${h.authorName} [${h.handoverType}] — ${ts}${h.missedTasks > 0 ? ` (${h.missedTasks} missed task(s))` : ''}`,
+          55,
+          y,
+          { width: 485 },
+        );
+      y = doc.y + 3;
+      doc
+        .font('Helvetica')
+        .fillColor('#374151')
+        .text(h.comment, 55, y, { width: 485 });
+      y = doc.y + 10;
+    }
+  } else {
+    const notesText =
+      shift.handoverNotes ||
+      shift.notes ||
+      'No handover notes recorded for this shift block.';
+    doc.text(notesText, 55, y, { width: 485 });
+  }
 
-  // Footer / Audit Notice
   doc.fontSize(8).font('Helvetica').fillColor('#9CA3AF');
   doc.text(
     `CONFIDENTIAL RECORD — Exported by ${requestedBy}. This document contains sensitive staff and care operational data under UK GDPR. Unauthorized copying or redistribution is strictly prohibited.`,
