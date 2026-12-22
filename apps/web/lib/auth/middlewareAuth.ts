@@ -18,7 +18,10 @@ export interface LiveSessionUser {
   roleName: string;
   tenantId?: string | null;
   mfaVerified?: boolean;
-  permissions?: { dashboard?: { read?: boolean } };
+  permissions?: {
+    dashboard?: { read?: boolean };
+    rota?: { read?: boolean };
+  };
 }
 
 export type LiveSessionResult =

@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useMemo } from "react";
-import { format, startOfWeek, endOfWeek, addWeeks, subWeeks, eachDayOfInterval, differenceInMinutes } from "date-fns";
+import { format, startOfWeek, endOfWeek, addWeeks, subWeeks, eachDayOfInterval } from "date-fns";
 import { ChevronLeft, ChevronRight, Clock, MapPin } from "lucide-react";
 import { Button, Badge, Text } from "@repo/ui/components/ui";
 import { cn } from "@repo/ui/lib/utils";
@@ -10,11 +10,18 @@ import {
   useGetShiftRequestsQuery,
   useGetActiveShiftQuery,
 } from "../../queries/shifts";
+import { useGetStaffMemberQuery } from "../../queries/staff";
 import { useAuth } from "../../context/AuthContext";
 import { type Shift } from "../../types/shifts";
 import { ShiftExecutionModal } from "./ShiftExecutionModal";
 import { ShiftRequestDialog } from "./ShiftRequestDialog";
 import { RotaBottomCards } from "./RotaBottomCards";
+import { StaffSelfServicePanel } from "./StaffSelfServicePanel";
+import {
+  calcShiftHoursSummary,
+  formatStaffShiftCardTime,
+  resolveStaffShiftDisplayMeta,
+} from "./staffRotaView.util";
 import {
   formatUkTime,
   getLocalCalendarDateString,
@@ -54,26 +61,23 @@ export function StaffRotaView() {
 
   const { data: requests = [] } = useGetShiftRequestsQuery();
   const { data: activeShiftData } = useGetActiveShiftQuery();
+  const { data: myProfile } = useGetStaffMemberQuery(user?.userId ?? "", {
+    enabled: Boolean(user?.userId),
+  });
+  const contractedHoursPerWeek = myProfile?.contractedHoursPerWeek ?? null;
   const now = new Date();
   const days = eachDayOfInterval({ start: calendarStartDate, end: calendarEndDate });
   const handlePrevWeek = () => setCurrentDate(subWeeks(currentDate, 1));
   const handleNextWeek = () => setCurrentDate(addWeeks(currentDate, 1));
 
-  const calcMinutes = (list?: Shift[]) => {
-    let mins = 0, count = 0;
-    (list ?? []).forEach((s) => {
-      const start = new Date(s.startTime || s.rawStartTime || "");
-      const end = new Date(s.endTime || s.rawEndTime || "");
-      if (!isNaN(start.getTime()) && !isNaN(end.getTime()) && end > start) {
-        mins += differenceInMinutes(end, start);
-        count++;
-      }
-    });
-    return { hours: Math.round((mins / 60) * 10) / 10, count };
-  };
-
-  const { hours: weekHours, count: shiftCount } = useMemo(() => calcMinutes(shifts), [shifts]);
-  const cycleHours = useMemo(() => calcMinutes(cycleShifts).hours, [cycleShifts]);
+  const { hours: weekHours, count: shiftCount } = useMemo(
+    () => calcShiftHoursSummary(shifts),
+    [shifts],
+  );
+  const cycleHours = useMemo(
+    () => calcShiftHoursSummary(cycleShifts).hours,
+    [cycleShifts],
+  );
 
   // Derive active clock-in status
   const clockInStatus = useMemo(() => {
@@ -119,7 +123,11 @@ export function StaffRotaView() {
               {user?.fullName || "Care assistant"}
             </span>{" "}
             · {user?.roleName || "Care assistant"}{primaryWingName ? ` · ${primaryWingName}` : ""} · contracted{" "}
-            <span className="font-semibold text-slate-800">40.25 h/week (2-week rotation)</span>. Published weeks only; the rota is the plan, clock-in records actual hours.
+            <span className="font-semibold text-slate-800">
+              {contractedHoursPerWeek && contractedHoursPerWeek > 0
+                ? `${contractedHoursPerWeek} h/week`
+                : "Flexible / Bank"}
+            </span>. Published weeks only; the rota is the plan, clock-in records actual hours.
           </Text>
         </div>
 
@@ -187,55 +195,18 @@ export function StaffRotaView() {
                   <div className="h-16 animate-pulse bg-slate-100 rounded-xl" />
                 ) : hasShifts ? (
                   dayShifts.map((shift) => {
-                    const timeDisplay = (() => {
-                      const sStart = new Date(shift.startTime || shift.rawStartTime || "");
-                      const sEnd = new Date(shift.endTime || shift.rawEndTime || "");
-                      if (!isNaN(sStart.getTime()) && !isNaN(sEnd.getTime())) {
-                        return `${formatUkTime(sStart)}–${formatUkTime(sEnd)}`;
-                      }
-                      if (shift.formattedStartTime && shift.formattedEndTime) {
-                        return `${shift.formattedStartTime}–${shift.formattedEndTime}`.replace(/\s*(AM|PM|am|pm)/g, "");
-                      }
-                      return shift.timingFormatted ? shift.timingFormatted.replace(/\s*(AM|PM|am|pm)/g, "") : "07:45–20:15";
-                    })();
-
-                    const shiftTypeName = shift.type?.name || (shift as { name?: string })?.name || "Shift";
-                    const locationName = (shift as { location?: string | null })?.location || shift.wing?.name || (shift as { wardName?: string | null })?.wardName || "";
-                    const shiftStart = new Date(shift.startTime || shift.rawStartTime || "");
-                    const shiftEnd = new Date(shift.endTime || shift.rawEndTime || "");
-                    const isPastDay = getLocalCalendarDateString(day) < getUkDateString(now);
-                    const isPastShift = (!isNaN(shiftEnd.getTime()) && shiftEnd.getTime() < now.getTime()) || isPastDay;
-                    const isDraft = shift.status === "Draft";
-                    const isCancelled = shift.status === "Cancelled";
-                    const isAbsent = shift.status === "Absent";
-                    const isCompleted = shift.status === "Completed" || Boolean(shift.currentLog?.status === "Completed");
-
-                    const displayShiftStatus = (() => {
-                      if (isDraft) return "Draft";
-                      if (isCancelled) return "Cancelled";
-                      if (isAbsent) return "Absent";
-                      if (isPastShift) {
-                        if (isCompleted) {
-                          let hw = (shift as { actualHoursWorked?: number | null })?.actualHoursWorked;
-                          if (hw === undefined || hw === null) {
-                            const logStart = shift.currentLog?.actualStartTime ? new Date(shift.currentLog.actualStartTime).getTime() : shiftStart.getTime();
-                            const logEnd = shift.currentLog?.actualEndTime ? new Date(shift.currentLog.actualEndTime).getTime() : shiftEnd.getTime();
-                            hw = Math.max(0, Math.round((((logEnd - logStart) / (1000 * 60 * 60))) * 10) / 10);
-                          }
-                          return `Completed (${hw === 1 ? "1 hr" : `${hw} hrs`})`;
-                        }
-                        return shift.status === "Missed" || !shift.isStarted ? "Missed" : shift.status || "Missed";
-                      }
-                      if (shift.isStarted) return "In Progress";
-                      return "Scheduled";
-                    })();
-
-                    const statusBadgeClass = isDraft ? "bg-amber-50 text-amber-800 border-amber-200"
-                      : displayShiftStatus.startsWith("Completed") ? "bg-emerald-50 text-emerald-700 border-emerald-200/80"
-                      : displayShiftStatus === "Missed" ? "bg-rose-50 text-rose-700 border-rose-200"
-                      : displayShiftStatus === "Absent" ? "bg-amber-50 text-amber-800 border-amber-200"
-                      : displayShiftStatus === "Cancelled" ? "bg-slate-100 text-slate-600 border-slate-200"
-                      : "bg-emerald-50 text-emerald-700 border-emerald-200/80";
+                    const timeDisplay = formatStaffShiftCardTime(shift);
+                    const shiftTypeName =
+                      shift.type?.name ||
+                      (shift as { name?: string })?.name ||
+                      "Shift";
+                    const locationName =
+                      (shift as { location?: string | null })?.location ||
+                      shift.wing?.name ||
+                      (shift as { wardName?: string | null })?.wardName ||
+                      "";
+                    const { statusLabel: displayShiftStatus, statusBadgeClass } =
+                      resolveStaffShiftDisplayMeta(shift, day, now);
 
                     return (
                       <div
@@ -321,10 +292,14 @@ export function StaffRotaView() {
         weekHours={weekHours}
         shiftCount={shiftCount}
         cycleHours={cycleHours}
+        contractedHoursPerWeek={contractedHoursPerWeek}
         clockInStatus={clockInStatus}
         requests={requests}
         onRequestLeave={handleOpenLeaveDialog}
       />
+
+      {/* Eligible Open Shifts & Weekly Availability */}
+      <StaffSelfServicePanel />
 
       {/* Interactive Shift Details & Clock-in/Clock-out Modal */}
       <ShiftExecutionModal

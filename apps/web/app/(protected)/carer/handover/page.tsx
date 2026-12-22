@@ -7,10 +7,6 @@ import {
   Save,
   Clock,
   PlayCircle,
-  AlertTriangle,
-  ClipboardList,
-  CheckCircle2,
-  FileText,
 } from "lucide-react";
 import {
   Button,
@@ -28,15 +24,18 @@ import {
   useGetMyShiftsQuery,
   useGetActiveShiftQuery,
   useGetShiftDetailsQuery,
+  useGetRotaPolicyQuery,
   useEndShiftMutation,
   useStartShiftMutation,
   useUpdateHandoverNotesMutation,
 } from "../../../../lib/queries/shifts";
+import { useAuth } from "../../../../lib/context/AuthContext";
 import { useGetResidentsQuery, useGetDailyTasksQuery } from "../../../../lib/queries/residents";
 import { useGetIncidentsQuery } from "../../../../lib/queries/incidents";
 import type { Resident } from "../../../../lib/types/resident";
 import type { Incident } from "../../../../lib/types/incident";
 import { HandoverBriefingCard } from "./components/HandoverBriefingCard";
+import { HandoverKpiGrid } from "./components/HandoverKpiGrid";
 import {
   HandoverResidentCard,
   type HandoverDailyTaskItem,
@@ -44,10 +43,15 @@ import {
 import { HandoverTasksSection } from "./components/HandoverTasksSection";
 
 export default function CarerHandoverPage() {
+  const { user } = useAuth();
   const { data: shifts = [] } = useGetMyShiftsQuery({});
   const { data: activeShiftData } = useGetActiveShiftQuery();
+  const { data: rotaPolicy } = useGetRotaPolicyQuery(
+    { branchId: user?.activeBranchId ?? undefined },
+    { enabled: Boolean(user?.activeBranchId) },
+  );
   const { data: residents = [], isLoading: loadingResidents } = useGetResidentsQuery();
-  const { data: rawTasks = [], isLoading: loadingTasks } = useGetDailyTasksQuery({
+  const { data: rawTasks = [] } = useGetDailyTasksQuery({
     date: format(new Date(), "yyyy-MM-dd"),
   });
   const { data: rawIncidents = [] } = useGetIncidentsQuery();
@@ -61,7 +65,11 @@ export default function CarerHandoverPage() {
     | undefined;
 
   const activeShiftId = ongoingShift?.id || nextScheduledShift?.id || "";
-  const nextEligibility = getShiftClockInEligibility(nextScheduledShift as Shift | null);
+  const earlyClockInMinutes = rotaPolicy?.policy?.earlyClockInMinutes ?? 15;
+  const nextEligibility = getShiftClockInEligibility(
+    nextScheduledShift as Shift | null,
+    earlyClockInMinutes,
+  );
 
   // Query shift details (includes incoming handover briefing from previous shift)
   const { data: shiftDetails } = useGetShiftDetailsQuery(activeShiftId, {
@@ -258,28 +266,12 @@ export default function CarerHandoverPage() {
       <HandoverBriefingCard previousShiftHandover={shiftDetails?.previousShiftHandover} />
 
       {/* KPI Counters: Task Execution & Safety Metrics */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-        <Card variant="white" className="p-4 rounded-2xl border-slate-200/90 shadow-xs flex flex-col justify-between gap-0 min-h-[88px]">
-          <Text size="md" weight="semibold" className="text-slate-700 leading-tight">Total shift tasks</Text>
-          <Text size="2xl" weight="bold" className="text-slate-900 mt-2">{tasks.length}</Text>
-        </Card>
-        <Card variant="white" className="p-4 rounded-2xl border-slate-200/90 shadow-xs flex flex-col justify-between gap-0 min-h-[88px]">
-          <Text size="md" weight="semibold" className="text-slate-700 leading-tight">Completed on shift</Text>
-          <Text size="2xl" weight="bold" className="text-emerald-700 mt-2">{completedTasks.length}</Text>
-        </Card>
-        <Card variant="white" className="p-4 rounded-2xl border-slate-200/90 shadow-xs flex flex-col justify-between gap-0 min-h-[88px]">
-          <Text size="md" weight="semibold" className="text-slate-700 leading-tight">Tasks to hand over</Text>
-          <Text size="2xl" weight="bold" className={cn("mt-2", carriedOverTasks.length > 0 ? "text-amber-700" : "text-slate-900")}>
-            {carriedOverTasks.length}
-          </Text>
-        </Card>
-        <Card variant="white" className="p-4 rounded-2xl border-slate-200/90 shadow-xs flex flex-col justify-between gap-0 min-h-[88px]">
-          <Text size="md" weight="semibold" className="text-slate-700 leading-tight">Active safety incidents</Text>
-          <Text size="2xl" weight="bold" className={cn("mt-2", openIncidents.length > 0 ? "text-rose-600" : "text-slate-900")}>
-            {openIncidents.length}
-          </Text>
-        </Card>
-      </div>
+      <HandoverKpiGrid
+        totalTasks={tasks.length}
+        completedTasks={completedTasks.length}
+        carriedOverTasks={carriedOverTasks.length}
+        openIncidents={openIncidents.length}
+      />
 
       {/* General Ward / Wing Handover Summary */}
       <Card variant="white" className="rounded-2xl border-slate-200/90 shadow-xs p-5 space-y-2 gap-0">

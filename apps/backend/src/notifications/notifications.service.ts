@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { InjectQueue } from '@nestjs/bullmq';
 import { Queue } from 'bullmq';
 import { prisma, Prisma } from '@repo/db';
@@ -20,6 +20,7 @@ import {
   resolveMatrixRecipients,
 } from './notification-matrix';
 import { paginate, resolvePagination } from '../common/utils/pagination.util';
+import { RotaReadFacade } from '../rota-read/rota-read.facade';
 
 export interface MatrixAlertInput {
   tenantId: string;
@@ -42,6 +43,8 @@ export class NotificationsService {
 
   constructor(
     @InjectQueue('notifications') private readonly notificationQueue: Queue,
+    @Optional()
+    private readonly rotaRead: RotaReadFacade = new RotaReadFacade(),
   ) {}
 
   /**
@@ -56,9 +59,11 @@ export class NotificationsService {
       ? Array.from(new Set(input.explicitRecipientIds ?? []))
       : await resolveMatrixRecipients({
           tenantId: input.tenantId,
+          branchId: input.branchId ?? undefined,
           rule,
           explicitRecipientIds: input.explicitRecipientIds,
           residentId: input.residentId,
+          rotaRead: this.rotaRead,
         });
 
     for (const recipientId of recipientIds) {

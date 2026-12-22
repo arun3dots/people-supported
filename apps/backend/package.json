@@ -41,6 +41,7 @@
     "@repo/audit-db": "workspace:^",
     "@repo/auth-access-sdk": "workspace:*",
     "@repo/db": "workspace:^",
+    "@repo/rota-engine": "workspace:*",
     "@repo/schema": "workspace:*",
     "bcrypt": "^6.0.0",
     "bullmq": "^5.76.4",

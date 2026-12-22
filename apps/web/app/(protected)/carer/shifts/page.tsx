@@ -5,6 +5,7 @@ import { differenceInHours, differenceInMinutes } from "date-fns";
 import { Calendar, Clock, ArrowRight, Building2 } from "lucide-react";
 import { Card, Button, Badge, Skeleton } from "@repo/ui/components/ui";
 import { useGetMyShiftsQuery } from "../../../../lib/queries/shifts";
+import { triggerCsvDownload } from "../../../../lib/queries/reports";
 import { ShiftExecutionModal } from "../../../../lib/components/staff/ShiftExecutionModal";
 import { Shift } from "../../../../lib/types/shifts";
 import { formatUkDate, formatUkTime } from "../../../../lib/utils/uk-date-time";
@@ -25,6 +26,37 @@ export default function ShiftHistoryPage() {
     }
   };
 
+  const handleDownloadReport = () => {
+    const list = Array.isArray(shifts) ? shifts : [];
+    const esc = (v: string | number | null | undefined) =>
+      `"${String(v ?? "").replace(/"/g, '""')}"`;
+    const rows = [
+      ["Date (UK)", "Start (UK)", "End (UK)", "Type", "Category", "Wing / Property", "Duration", "Status"].join(","),
+      ...list.map((s) =>
+        [
+          formatUkDate(new Date(s.startTime), {
+            day: "2-digit",
+            month: "short",
+            year: "numeric",
+          }),
+          formatUkTime(s.startTime),
+          formatUkTime(s.endTime),
+          s.type?.name || "Standard Shift",
+          s.shiftCategory || s.careType || "",
+          s.wing?.name || "",
+          calculateDuration(s.startTime, s.endTime),
+          s.status || "Published",
+        ]
+          .map(esc)
+          .join(","),
+      ),
+    ];
+    triggerCsvDownload(
+      `my-shift-history-${new Date().toISOString().slice(0, 10)}.csv`,
+      rows.join("\n"),
+    );
+  };
+
   return (
     <div className="max-w-7xl mx-auto space-y-6 pb-12 font-sans">
       {/* Header */}
@@ -39,7 +71,9 @@ export default function ShiftHistoryPage() {
         </div>
         <Button
           type="button"
-          className="h-10 px-4 rounded-xl bg-[#3D5C57] hover:bg-[#2D4541] text-white font-bold text-md shadow-xs gap-2 self-start sm:self-auto cursor-pointer"
+          onClick={handleDownloadReport}
+          disabled={!shifts || shifts.length === 0}
+          className="h-10 px-4 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white font-bold text-md shadow-xs gap-2 self-start sm:self-auto cursor-pointer"
         >
           <Calendar className="size-4" /> Download Report
         </Button>
@@ -117,7 +151,7 @@ export default function ShiftHistoryPage() {
                     </p>
                     <p className="font-bold text-md text-slate-900">{duration}</p>
                   </div>
-                  <ArrowRight className="size-4 text-slate-400 group-hover:text-[#3D5C57] group-hover:translate-x-1 transition-all" />
+                  <ArrowRight className="size-4 text-slate-400 group-hover:text-emerald-800 group-hover:translate-x-1 transition-all" />
                 </div>
               </Card>
             );
@@ -125,7 +159,7 @@ export default function ShiftHistoryPage() {
         ) : (
           <div className="p-12 text-center rounded-2xl bg-white border border-slate-200/80">
             <div className="size-12 rounded-full bg-slate-100 flex items-center justify-center text-slate-500 mx-auto mb-3">
-              <Clock className="size-6 text-[#3D5C57]" />
+              <Clock className="size-6 text-emerald-800" />
             </div>
             <h3 className="font-bold text-slate-800 text-md">No Shift Records</h3>
             <p className="text-md text-slate-500 mt-1">

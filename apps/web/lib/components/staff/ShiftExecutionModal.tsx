@@ -11,7 +11,13 @@ import {
   Clock, MapPin, CheckCircle2, Users, ClipboardList, AlertTriangle, Play, Square, FileText,
 } from "lucide-react";
 import { formatUkDate, formatUkTime } from "../../utils/uk-date-time";
-import { useGetShiftDetailsQuery, useStartShiftMutation, useEndShiftMutation } from "../../queries/shifts";
+import {
+  useGetShiftDetailsQuery,
+  useGetRotaPolicyQuery,
+  useStartShiftMutation,
+  useEndShiftMutation,
+} from "../../queries/shifts";
+import { useAuth } from "../../context/AuthContext";
 import { Shift } from "../../types/shifts";
 
 interface ShiftExecutionModalProps {
@@ -25,6 +31,7 @@ export function ShiftExecutionModal({
   onClose,
   shift,
 }: ShiftExecutionModalProps) {
+  const { user } = useAuth();
   const [handoverNotes, setHandoverNotes] = useState("");
   const [isEndingShift, setIsEndingShift] = useState(false);
 
@@ -32,6 +39,10 @@ export function ShiftExecutionModal({
   const { data: details, isLoading } = useGetShiftDetailsQuery(shiftId, {
     enabled: isOpen && Boolean(shiftId),
   });
+  const { data: rotaPolicy } = useGetRotaPolicyQuery(
+    { branchId: user?.activeBranchId ?? undefined },
+    { enabled: isOpen && Boolean(user?.activeBranchId) },
+  );
 
   const startShiftMutation = useStartShiftMutation();
   const endShiftMutation = useEndShiftMutation({
@@ -65,7 +76,8 @@ export function ShiftExecutionModal({
     });
   };
 
-  const eligibility = getShiftClockInEligibility(shift);
+  const earlyClockInMinutes = rotaPolicy?.policy?.earlyClockInMinutes ?? 15;
+  const eligibility = getShiftClockInEligibility(shift, earlyClockInMinutes);
   const isStarted = Boolean(details?.isStarted || shift.isStarted);
   const isCompleted = shift.status === "Completed" || details?.status === "Completed";
 
@@ -134,7 +146,7 @@ export function ShiftExecutionModal({
               </div>
               <div className="flex items-center gap-2 text-md text-slate-500">
                 <MapPin className="size-3.5 text-slate-400" />
-                <span>{shift.wing?.name || (shift as any).wardName || "Main Facility"}</span>
+                <span>{shift.wing?.name || shift.wardName || "Main Facility"}</span>
               </div>
             </div>
 

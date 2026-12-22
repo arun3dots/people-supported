@@ -285,4 +285,36 @@ describe('tenant Cognito onboarding helper', () => {
     ).toBeNull();
     expect(findFirst).toHaveBeenCalledTimes(1);
   });
+
+  it('includes rota.* permissions on default supported-living tenant roles', () => {
+    const byKey = Object.fromEntries(
+      DEFAULT_SUPPORTED_LIVING_TENANT_ROLES.map((r) => [r.key, r.permissions]),
+    );
+    expect(byKey.admin).toEqual(
+      expect.arrayContaining([
+        'rota.read',
+        'rota.write',
+        'rota.publish',
+        'rota.delete',
+        'rota.overrideCompliance',
+        'rota.manageRequests',
+        'rota.manageAgency',
+        'rota.managePolicy',
+      ]),
+    );
+    expect(byKey.manager).toEqual(
+      expect.arrayContaining([
+        'rota.read',
+        'rota.write',
+        'rota.publish',
+        'rota.delete',
+        'rota.overrideCompliance',
+        'rota.manageRequests',
+        'rota.manageAgency',
+      ]),
+    );
+    expect(byKey.manager).not.toContain('rota.managePolicy');
+    expect(byKey.nurse).toContain('rota.read');
+    expect(byKey.carer).toContain('rota.read');
+  });
 });

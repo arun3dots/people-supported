@@ -7,10 +7,19 @@ jest.mock('@repo/db', () => ({
     shift: {
       findFirst: jest.fn(),
     },
+    shiftAssignment: {
+      findFirst: jest.fn(),
+    },
+    branchRotaPolicy: {
+      findFirst: jest.fn(),
+    },
     staffShiftLog: {
       findFirst: jest.fn(),
       findMany: jest.fn(),
       update: jest.fn(),
+      create: jest.fn(),
+    },
+    shiftHandover: {
       create: jest.fn(),
     },
     $transaction: jest.fn((callback: (tx: typeof prisma) => unknown) =>
@@ -71,6 +80,13 @@ describe('ShiftExecutionService', () => {
     };
 
     (prisma.shift.findFirst as jest.Mock).mockResolvedValue(shift2);
+    (prisma.shiftAssignment.findFirst as jest.Mock).mockResolvedValue({
+      id: 'assign-2',
+      shiftId: 'shift-2',
+      userId: 'user-1',
+      slotId: 'slot-2',
+    });
+    (prisma.branchRotaPolicy.findFirst as jest.Mock).mockResolvedValue(null);
     (prisma.staffShiftLog.findFirst as jest.Mock).mockResolvedValue(null);
     (prisma.staffShiftLog.findMany as jest.Mock).mockResolvedValue([
       priorContinuousLog,

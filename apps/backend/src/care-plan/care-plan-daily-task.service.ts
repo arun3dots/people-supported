@@ -2,12 +2,14 @@ import {
   Injectable,
   NotFoundException,
   BadRequestException,
+  Optional,
 } from '@nestjs/common';
 import { rawPrisma, Prisma } from '@repo/db';
 import { UpdateDailyTaskStatusDTO } from '@repo/schema';
 import { getUkDayBoundaries } from '../common/utils/time.util';
 import { AuditService } from '../audit/audit.service';
 import { NotificationsService } from '../notifications/notifications.service';
+import { RotaReadFacade } from '../rota-read/rota-read.facade';
 import { escalateSkippedTask } from './utils/task-escalation.utils';
 
 @Injectable()
@@ -15,6 +17,8 @@ export class CarePlanDailyTaskService {
   constructor(
     private readonly auditService: AuditService,
     private readonly notificationsService: NotificationsService,
+    @Optional()
+    private readonly rotaRead: RotaReadFacade = new RotaReadFacade(),
   ) {}
 
   async getDailyTasks(
@@ -95,22 +99,13 @@ export class CarePlanDailyTaskService {
   ) {
     const { start, end } = getUkDayBoundaries(date);
 
-    // 1. Resolve residents explicitly assigned to this carer for this date.
-    const activeShifts = await rawPrisma.shiftAssignment.findMany({
-      where: {
-        userId: carerId,
-        shift: {
-          tenantId,
-          startTime: { lte: end },
-          endTime: { gte: start },
-        },
-      },
-    });
-
-    const shiftResidentIds = activeShifts.flatMap(
-      (s) => s.assignedResidentIds || [],
-    );
-    // 2. Location membership alone does not grant task assignment.
+    const shiftResidentIds =
+      await this.rotaRead.getAssignedResidentIdsForUserInWindow(
+        tenantId,
+        carerId,
+        start,
+        end,
+      );
     const where: Prisma.DailyTaskWhereInput = {
       resident: { tenantId },
       scheduledDate: { gte: start, lte: end },

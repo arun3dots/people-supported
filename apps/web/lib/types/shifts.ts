@@ -1,10 +1,11 @@
 import { ShiftDTO, ShiftTypeDTO, ShiftAssignmentDTO } from "@repo/schema";
+import type { ShiftHandoverItem, ShiftRoleSlotItem } from "./rota";
 
 export interface ShiftType extends ShiftTypeDTO {
   id: string;
 }
 
-export interface Shift extends Omit<ShiftDTO, 'startTime' | 'endTime' | 'status'> {
+export interface Shift extends Omit<ShiftDTO, "startTime" | "endTime" | "status" | "slots"> {
   id: string;
   name?: string;
   wardName?: string;
@@ -24,12 +25,19 @@ export interface Shift extends Omit<ShiftDTO, 'startTime' | 'endTime' | 'status'
   wing?: {
     id: string;
     name: string;
+    careSettingOverride?: string | null;
   };
+  scheme?: {
+    id: string;
+    name: string;
+  } | null;
   unit?: {
     id: string;
     name: string;
   };
+  slots?: ShiftRoleSlotItem[];
   assignments?: ShiftAssignment[];
+  shiftHandovers?: ShiftHandoverItem[];
   userIds?: string[];
   createdAt?: string | Date;
   updatedAt?: string | Date;
@@ -42,8 +50,17 @@ export interface Shift extends Omit<ShiftDTO, 'startTime' | 'endTime' | 'status'
   staffLogs?: Array<{
     id: string;
     userId: string;
+    slotId?: string | null;
     actualStartTime: string | Date;
     actualEndTime?: string | Date | null;
+    adjustedStartTime?: string | Date | null;
+    adjustedEndTime?: string | Date | null;
+    adjustedBreakMinutes?: number | null;
+    disturbedSleepMinutes?: number;
+    disturbedSleepNotes?: string | null;
+    clockInGeofenceStatus?: string | null;
+    attendanceStatus?: string;
+    adjustmentReason?: string | null;
     status: string;
     tasksCompleted?: number;
     tasksTotal?: number;

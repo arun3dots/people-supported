@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { prisma } from '@repo/db';
 import {
   calculateAge,
@@ -10,6 +10,7 @@ import {
 import { AuditService } from '../../audit/audit.service';
 import { safeDecryptStr } from '../../common/utils/crypto.util';
 import type { ActorContext } from '../../common/interfaces/actor.interface';
+import { RotaReadFacade } from '../../rota-read/rota-read.facade';
 import {
   buildCareProviders,
   mapObservation,
@@ -22,6 +23,7 @@ import {
 interface AssignmentScope {
   residentIds: Set<string>;
   roomIds: Set<string>;
+  wingIds: Set<string>;
 }
 
 const DIRECTORY_STATUS = 'Active';
@@ -30,19 +32,6 @@ const DIRECTORY_LIMIT = 500;
 function startOfToday(): Date {
   const now = new Date();
   return new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0);
-}
-
-function endOfToday(): Date {
-  const now = new Date();
-  return new Date(
-    now.getFullYear(),
-    now.getMonth(),
-    now.getDate(),
-    23,
-    59,
-    59,
-    999,
-  );
 }
 
 function formatUkTime(date: Date): string {
@@ -61,48 +50,39 @@ function formatUkTime(date: Date): string {
  */
 @Injectable()
 export class ResidentEmergencyService {
-  constructor(private readonly auditService: AuditService) {}
+  constructor(
+    private readonly auditService: AuditService,
+    @Optional()
+    private readonly rotaRead: RotaReadFacade = new RotaReadFacade(),
+  ) {}
 
   private async loadAssignmentScope(
     tenantId: string,
     userId: string,
   ): Promise<AssignmentScope> {
-    const assignments = await prisma.shiftAssignment.findMany({
-      where: {
-        userId,
-        deletedAt: null,
-        shift: {
-          tenantId,
-          deletedAt: null,
-          status: { not: 'Cancelled' },
-          startTime: { lte: endOfToday() },
-          endTime: { gte: startOfToday() },
-        },
-      },
-      select: { assignedResidentIds: true, assignedRoomIds: true },
-    });
-
-    const scope: AssignmentScope = {
-      residentIds: new Set(),
-      roomIds: new Set(),
+    const scope = await this.rotaRead.getActiveAssignmentScopeForUser(
+      tenantId,
+      userId,
+      new Date(),
+      { includeAllDayAssignments: true },
+    );
+    return {
+      residentIds: new Set(scope.residentIds),
+      roomIds: new Set(scope.roomIds),
+      wingIds: new Set(scope.wingIds),
     };
-    for (const assignment of assignments) {
-      assignment.assignedResidentIds.forEach((id) => scope.residentIds.add(id));
-      assignment.assignedRoomIds.forEach((id) => scope.roomIds.add(id));
-    }
-    return scope;
   }
 
   private isAssigned(
     scope: AssignmentScope,
     residentId: string,
     roomId?: string | null,
+    wingId?: string | null,
   ): boolean {
-    // If explicit residents were assigned to the staff shift, match strictly on resident ID (BUG-049)
-    if (scope.residentIds.size > 0) {
-      return scope.residentIds.has(residentId);
-    }
-    return Boolean(roomId && scope.roomIds.has(roomId));
+    if (scope.residentIds.has(residentId)) return true;
+    if (roomId && scope.roomIds.has(roomId)) return true;
+    if (wingId && scope.wingIds.has(wingId)) return true;
+    return false;
   }
 
   async listDirectory(
@@ -141,7 +121,11 @@ export class ResidentEmergencyService {
               number: true,
               roomId: true,
               room: {
-                select: { roomNumber: true, wing: { select: { name: true } } },
+                select: {
+                  roomNumber: true,
+                  wingId: true,
+                  wing: { select: { name: true } },
+                },
               },
             },
           },
@@ -174,7 +158,12 @@ export class ResidentEmergencyService {
             care?.foodAllergies,
             care?.environmentalAllergies,
           ).length > 0,
-        isAssigned: this.isAssigned(scope, resident.id, resident.bed?.roomId),
+        isAssigned: this.isAssigned(
+          scope,
+          resident.id,
+          resident.bed?.roomId,
+          resident.bed?.room?.wingId,
+        ),
       };
     });
 
@@ -254,7 +243,11 @@ export class ResidentEmergencyService {
             number: true,
             roomId: true,
             room: {
-              select: { roomNumber: true, wing: { select: { name: true } } },
+              select: {
+                roomNumber: true,
+                wingId: true,
+                wing: { select: { name: true } },
+              },
             },
           },
         },
@@ -312,6 +305,7 @@ export class ResidentEmergencyService {
       scope,
       resident.id,
       resident.bed?.roomId,
+      resident.bed?.room?.wingId,
     );
 
     await this.auditService.emitDataAccess({

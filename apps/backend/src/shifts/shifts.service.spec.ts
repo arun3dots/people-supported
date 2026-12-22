@@ -3,6 +3,12 @@ import { ShiftsService } from './shifts.service';
 import { AuditService } from '../audit/audit.service';
 import { prisma } from '@repo/db';
 import { BadRequestException, NotFoundException } from '@nestjs/common';
+import type { CreateShiftScheduleDTO } from '@repo/schema';
+import {
+  buildCompliantStaffFixture,
+  buildOpenSlotFixture,
+  configureDefaultShiftMocks,
+} from './shifts-test.fixtures';
 
 jest.mock('@repo/db', () => ({
   prisma: {
@@ -19,15 +25,32 @@ jest.mock('@repo/db', () => ({
       findFirst: jest.fn(),
       update: jest.fn(),
     },
+    shiftRoleSlot: {
+      create: jest.fn(),
+      findFirst: jest.fn(),
+      update: jest.fn(),
+      updateMany: jest.fn(),
+    },
     shiftAssignment: {
       create: jest.fn(),
       findUnique: jest.fn(),
       findFirst: jest.fn(),
       findMany: jest.fn(),
+      update: jest.fn(),
+      updateMany: jest.fn(),
       delete: jest.fn(),
       deleteMany: jest.fn(),
       createMany: jest.fn(),
     },
+    rotaPeriod: { findFirst: jest.fn() },
+    branchRotaPolicy: { findFirst: jest.fn() },
+    branch: { findFirst: jest.fn() },
+    user: { findFirst: jest.fn() },
+    openShiftOffer: { updateMany: jest.fn() },
+    agencyBooking: { updateMany: jest.fn() },
+    leaveRequest: { findMany: jest.fn() },
+    staffAvailability: { findMany: jest.fn() },
+    resident: { findMany: jest.fn() },
     $transaction: jest.fn((callback: (tx: typeof prisma) => unknown) =>
       Promise.resolve(callback(prisma)),
     ),
@@ -53,6 +76,7 @@ describe('ShiftsService', () => {
     }).compile();
 
     service = module.get<ShiftsService>(ShiftsService);
+    configureDefaultShiftMocks(prisma);
   });
 
   afterEach(() => {
@@ -106,7 +130,12 @@ describe('ShiftsService', () => {
       };
 
       await expect(
-        service.create(dto as any, 'tenant-1', 'branch-1', 'admin-1'),
+        service.create(
+          dto as unknown as CreateShiftScheduleDTO,
+          'tenant-1',
+          'branch-1',
+          'admin-1',
+        ),
       ).rejects.toThrow(BadRequestException);
 
       expect(prisma.shift.create).not.toHaveBeenCalled();
@@ -132,7 +161,12 @@ describe('ShiftsService', () => {
       };
       (prisma.shift.create as jest.Mock).mockResolvedValue(mockCreated);
 
-      await service.create(dto as any, 'tenant-1', 'branch-1', 'admin-1');
+      await service.create(
+        dto as unknown as CreateShiftScheduleDTO,
+        'tenant-1',
+        'branch-1',
+        'admin-1',
+      );
 
       // Shift.branchId is a mandatory, non-nullable column — omitting it
       // makes prisma.shift.create throw, which is exactly what silently
@@ -156,7 +190,12 @@ describe('ShiftsService', () => {
       };
       (prisma.shift.create as jest.Mock).mockResolvedValue({ id: 'shift-1' });
 
-      await service.create(dto as any, 'tenant-1', 'branch-1', 'admin-1');
+      await service.create(
+        dto as unknown as CreateShiftScheduleDTO,
+        'tenant-1',
+        'branch-1',
+        'admin-1',
+      );
 
       const data = (prisma.shift.create as jest.Mock).mock.calls[0][0].data;
       expect(data.branchId).toBe('branch-1');
@@ -183,13 +222,13 @@ describe('ShiftsService', () => {
   describe('deleteType', () => {
     it('should soft delete a shift type template', async () => {
       (prisma.shift.findMany as jest.Mock).mockResolvedValue([]);
-      ((prisma.shiftType as any).updateMany as jest.Mock).mockResolvedValue({
+      (prisma.shiftType.updateMany as jest.Mock).mockResolvedValue({
         count: 1,
       });
 
       await service.deleteType('type-1', 'tenant-1', 'admin-1');
 
-      expect((prisma.shiftType as any).updateMany).toHaveBeenCalledWith({
+      expect(prisma.shiftType.updateMany).toHaveBeenCalledWith({
         where: { id: 'type-1', tenantId: 'tenant-1', deletedAt: null },
         data: expect.objectContaining({
           deletedById: 'admin-1',
@@ -199,7 +238,7 @@ describe('ShiftsService', () => {
 
     it('should throw NotFoundException if shift type does not exist', async () => {
       (prisma.shift.findMany as jest.Mock).mockResolvedValue([]);
-      ((prisma.shiftType as any).updateMany as jest.Mock).mockResolvedValue({
+      (prisma.shiftType.updateMany as jest.Mock).mockResolvedValue({
         count: 0,
       });
 
@@ -210,27 +249,46 @@ describe('ShiftsService', () => {
   });
 
   describe('assignStaff', () => {
-    it('should assign a staff member to a shift', async () => {
+    it('should assign a staff member to a shift via ShiftRoleSlot sync', async () => {
+      const startTime = new Date(Date.now() + 86400000);
+      const endTime = new Date(Date.now() + 86400000 + 8 * 3_600_000);
       const dto = {
         shiftId: 'shift-1',
         userId: 'staff-1',
-        role: 'Nurse',
+        role: 'Carer',
       };
       const mockAssignment = {
         id: 'assign-1',
         ...dto,
-        shift: { id: 'shift-1' },
-        user: { id: 'staff-1' },
+        slotId: 'slot-1',
+        shift: { id: 'shift-1', status: 'Draft' },
+        user: { id: 'staff-1', fullName: 'Jane Carer', email: 'jane@care.uk' },
       };
 
-      (prisma.shift.findFirst as jest.Mock)
-        .mockResolvedValueOnce({
-          id: 'shift-1',
-          startTime: new Date(Date.now() + 86400000),
-          endTime: new Date(Date.now() + 172800000),
-        })
-        .mockResolvedValueOnce(null);
+      (prisma.shift.findFirst as jest.Mock).mockResolvedValue({
+        id: 'shift-1',
+        branchId: 'branch-1',
+        startTime,
+        endTime,
+        status: 'Draft',
+        targetResidentIds: [],
+        slots: [{ id: 'slot-1', slotStatus: 'Open', operationalRole: 'Carer' }],
+      });
+      (prisma.shiftRoleSlot.findFirst as jest.Mock).mockResolvedValue(
+        buildOpenSlotFixture(startTime, endTime),
+      );
+      (prisma.user.findFirst as jest.Mock).mockResolvedValue(
+        buildCompliantStaffFixture(),
+      );
       (prisma.shiftAssignment.findMany as jest.Mock).mockResolvedValue([]);
+      (prisma.leaveRequest.findMany as jest.Mock).mockResolvedValue([]);
+      (prisma.staffAvailability.findMany as jest.Mock).mockResolvedValue([]);
+      (prisma.resident.findMany as jest.Mock).mockResolvedValue([]);
+      (prisma.shiftRoleSlot.update as jest.Mock).mockResolvedValue({
+        id: 'slot-1',
+        slotStatus: 'Assigned',
+        assignedUserId: 'staff-1',
+      });
       (prisma.shiftAssignment.create as jest.Mock).mockResolvedValue(
         mockAssignment,
       );
@@ -238,33 +296,52 @@ describe('ShiftsService', () => {
       const result = await service.assignStaff(dto, 'tenant-1', 'admin-1');
 
       expect(result).toEqual(mockAssignment);
+      expect(prisma.shiftRoleSlot.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: 'slot-1' },
+          data: expect.objectContaining({
+            slotStatus: 'Assigned',
+            assignedUserId: 'staff-1',
+          }),
+        }),
+      );
       expect(prisma.shiftAssignment.create).toHaveBeenCalled();
       expect(mockAuditService.emit).toHaveBeenCalledWith(
         expect.objectContaining({
-          actionType: 'CREATE',
-          entityType: 'ShiftAssignment',
+          actionType: 'SHIFT_SLOT_ASSIGNED',
+          entityType: 'ShiftRoleSlot',
         }),
       );
     });
   });
 
   describe('unassignStaff', () => {
-    it('should unassign a staff member from a shift', async () => {
+    it('should soft-delete an unslotted shift assignment', async () => {
       const mockAssignment = {
         id: 'assign-1',
-        shift: { tenantId: 'tenant-1' },
+        slotId: null,
+        shift: {
+          tenantId: 'tenant-1',
+          branchId: 'branch-1',
+          startTime: new Date('2032-05-01T08:00:00Z'),
+          endTime: new Date('2032-05-01T16:00:00Z'),
+        },
       };
-      (prisma.shiftAssignment.findUnique as jest.Mock).mockResolvedValue(
+      (prisma.shiftAssignment.findFirst as jest.Mock).mockResolvedValue(
         mockAssignment,
       );
-      (prisma.shiftAssignment.delete as jest.Mock).mockResolvedValue(
+      (prisma.shiftAssignment.update as jest.Mock).mockResolvedValue(
         mockAssignment,
       );
 
       await service.unassignStaff('assign-1', 'tenant-1', 'admin-1');
 
-      expect(prisma.shiftAssignment.delete).toHaveBeenCalledWith({
+      expect(prisma.shiftAssignment.update).toHaveBeenCalledWith({
         where: { id: 'assign-1' },
+        data: expect.objectContaining({
+          deletedAt: expect.any(Date),
+          deletedById: 'admin-1',
+        }),
       });
     });
   });

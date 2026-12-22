@@ -8,6 +8,7 @@ import { DocumentsController } from '../documents/documents.controller';
 import { AuditModule } from '../audit/audit.module';
 import { CarePlanModule } from '../care-plan/care-plan.module';
 import { NotificationsModule } from '../notifications/notifications.module';
+import { RotaReadModule } from '../rota-read/rota-read.module';
 
 import { ResidentAdmissionService } from './services/resident-admission.service';
 import { ResidentProfileUpdateService } from './services/resident-profile-update.service';
@@ -66,7 +67,7 @@ const RESIDENT_SERVICES = [
 ];
 
 @Module({
-  imports: [AuditModule, CarePlanModule, NotificationsModule],
+  imports: [AuditModule, CarePlanModule, NotificationsModule, RotaReadModule],
   controllers: [
     ResidentPreAdmissionController,
     CareJourneyController,

@@ -1,5 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
-import { prisma } from '@repo/db';
+import { prisma, type Prisma } from '@repo/db';
+import type { NextShiftDetailsDTO } from '@repo/schema';
 import { resolveShiftTimings } from './shift-timing.util';
 import { getUkDayBoundaries } from '../../common/utils/time.util';
 import { loadPreviousShiftHandovers } from './shift-handover.util';
@@ -30,6 +31,7 @@ export class ShiftDetailsService {
         type: true,
         wing: true,
         assignments: {
+          where: { deletedAt: null },
           include: {
             user: { select: { id: true, fullName: true, email: true } },
           },
@@ -158,11 +160,82 @@ export class ShiftDetailsService {
       },
     });
 
+    const assignedRoomIds = shift.assignments.flatMap(
+      (assignment) => assignment.assignedRoomIds,
+    );
     const previousShiftHandovers = await loadPreviousShiftHandovers(
       shift,
       assignedResidentIds,
-      shift.assignments.flatMap((assignment) => assignment.assignedRoomIds),
+      assignedRoomIds,
     );
+
+    // Load incoming next shift for handover continuity (apps/mobile-v1 contract)
+    const nextScopeOr: Prisma.ShiftWhereInput[] = [];
+    if (shift.wingId) nextScopeOr.push({ wingId: shift.wingId });
+    if (assignedResidentIds.length > 0) {
+      nextScopeOr.push({
+        assignments: {
+          some: {
+            deletedAt: null,
+            assignedResidentIds: { hasSome: assignedResidentIds },
+          },
+        },
+      });
+    }
+    const nextShiftRow = await prisma.shift.findFirst({
+      where: {
+        id: { not: shift.id },
+        tenantId,
+        branchId: shift.branchId,
+        deletedAt: null,
+        status: 'Published',
+        startTime: { gte: shift.endTime },
+        ...(nextScopeOr.length > 0 ? { OR: nextScopeOr } : {}),
+      },
+      include: {
+        type: { select: { name: true } },
+        assignments: {
+          where: { deletedAt: null },
+          include: {
+            user: {
+              select: {
+                id: true,
+                fullName: true,
+                role: { select: { name: true } },
+                profile: { select: { profilePhotoUrl: true } },
+              },
+            },
+          },
+          take: 1,
+        },
+      },
+      orderBy: { startTime: 'asc' },
+    });
+
+    let nextShift: NextShiftDetailsDTO | null = null;
+    if (nextShiftRow) {
+      const nextTimings = resolveShiftTimings(
+        nextShiftRow.startTime,
+        nextShiftRow.endTime,
+      );
+      const lead = nextShiftRow.assignments[0];
+      nextShift = {
+        id: nextShiftRow.id,
+        name: nextShiftRow.type?.name || 'Next Shift',
+        startTime: nextShiftRow.startTime.toISOString(),
+        endTime: nextShiftRow.endTime.toISOString(),
+        timingFormatted: `${nextTimings.startTime} - ${nextTimings.endTime}`,
+        handoverPerson: lead?.user
+          ? {
+              id: lead.user.id,
+              name: lead.user.fullName,
+              role: lead.operationalRole || lead.user.role?.name || lead.role,
+              shiftHours: `${nextTimings.startTime} - ${nextTimings.endTime}`,
+              avatarUrl: lead.user.profile?.profilePhotoUrl ?? null,
+            }
+          : null,
+      };
+    }
 
     return {
       id: shift.id,
@@ -198,6 +271,7 @@ export class ShiftDetailsService {
       handoverNotes: latestLog?.handoverNotes || null,
       previousShiftHandover: previousShiftHandovers[0] ?? null,
       previousShiftHandovers,
+      nextShift,
       assignedResidents: residents.map((r) => {
         const cp = r.careProfile as Record<string, unknown> | null;
         const bed = r.bed as

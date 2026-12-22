@@ -152,6 +152,7 @@ async function main() {
     npm("packages/audit-db", "run", "db:generate");
     npm("packages/audit-db", "run", "build");
     npm("packages/schema", "run", "build");
+    npm("packages/rota-engine", "run", "build");
     npm("packages/auth-access-sdk", "run", "build");
     run(process.execPath, [
       "node_modules/prisma/build/index.js",

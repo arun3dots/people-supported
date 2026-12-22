@@ -1,14 +1,19 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { prisma } from '@repo/db';
 import type {
   CreateDataRightsRequestDTO,
   SarExportQueryDTO,
 } from '@repo/schema';
 import { AuditService } from '../audit/audit.service';
+import { RotaReadFacade } from '../rota-read/rota-read.facade';
 
 @Injectable()
 export class DataRightsService {
-  constructor(private readonly auditService: AuditService) {}
+  constructor(
+    private readonly auditService: AuditService,
+    @Optional()
+    private readonly rotaRead: RotaReadFacade = new RotaReadFacade(),
+  ) {}
 
   async listRequests(tenantId: string) {
     return prisma.dataRightsRequest.findMany({
@@ -230,9 +235,6 @@ export class DataRightsService {
         immunisations: true,
         staffTrainings: true,
         staffExpenses: true,
-        shiftAssignments: { include: { shift: true }, take: 500 },
-        shiftRequests: { take: 500 },
-        staffShiftLogs: { take: 500 },
       },
     });
 
@@ -241,6 +243,11 @@ export class DataRightsService {
         'Staff member not found in this supported living service',
       );
     }
+
+    const rotaSar = await this.rotaRead.getStaffRotaSarExport(
+      tenantId,
+      staffUserId,
+    );
 
     const now = new Date();
     await prisma.dataRightsRequest.create({
@@ -309,9 +316,14 @@ export class DataRightsService {
         trainings: staff.staffTrainings,
       },
       rotaAndShiftHistory: {
-        shiftAssignments: staff.shiftAssignments,
-        shiftRequests: staff.shiftRequests,
-        shiftAttendanceLogs: staff.staffShiftLogs,
+        shiftAssignments: rotaSar.shiftAssignments,
+        shiftRoleSlots: rotaSar.shiftRoleSlots,
+        leaveRequests: rotaSar.leaveRequests,
+        shiftSwapRequests: rotaSar.shiftSwapRequests,
+        shiftRequests: rotaSar.shiftRequests,
+        staffAvailabilities: rotaSar.staffAvailabilities,
+        shiftAttendanceLogs: rotaSar.staffShiftLogs,
+        shiftHandovers: rotaSar.shiftHandovers,
       },
       expenses: staff.staffExpenses,
     };

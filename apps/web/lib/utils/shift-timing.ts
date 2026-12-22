@@ -1,5 +1,7 @@
 import { getUkDateString, formatUkTime } from "./uk-date-time";
 
+export const DEFAULT_EARLY_CLOCK_IN_MINUTES = 15;
+
 export interface ShiftClockInEligibility {
   canClockIn: boolean;
   isToday: boolean;
@@ -7,17 +9,24 @@ export interface ShiftClockInEligibility {
   isStarted: boolean;
   isEnded: boolean;
   isDraft: boolean;
+  earlyClockInMinutes: number;
   reason?: string;
   formattedStartTime?: string;
   formattedEndTime?: string;
+  formattedEarliestClockIn?: string;
 }
 
-export function getShiftClockInEligibility(shift?: {
-  startTime?: string | Date | null;
-  endTime?: string | Date | null;
-  isStarted?: boolean;
-  status?: string | null;
-} | null): ShiftClockInEligibility {
+export function getShiftClockInEligibility(
+  shift?: {
+    startTime?: string | Date | null;
+    endTime?: string | Date | null;
+    isStarted?: boolean;
+    status?: string | null;
+  } | null,
+  earlyClockInMinutes = DEFAULT_EARLY_CLOCK_IN_MINUTES,
+): ShiftClockInEligibility {
+  const safeEarlyMinutes = Math.max(0, earlyClockInMinutes);
+
   if (!shift || !shift.startTime) {
     return {
       canClockIn: false,
@@ -26,6 +35,7 @@ export function getShiftClockInEligibility(shift?: {
       isStarted: false,
       isEnded: false,
       isDraft: false,
+      earlyClockInMinutes: safeEarlyMinutes,
       reason: "No shift scheduled for today.",
     };
   }
@@ -34,7 +44,7 @@ export function getShiftClockInEligibility(shift?: {
   const startTime = new Date(shift.startTime);
   const endTime = shift.endTime ? new Date(shift.endTime) : null;
 
-  if (isNaN(startTime.getTime())) {
+  if (Number.isNaN(startTime.getTime())) {
     return {
       canClockIn: false,
       isToday: false,
@@ -42,20 +52,40 @@ export function getShiftClockInEligibility(shift?: {
       isStarted: false,
       isEnded: false,
       isDraft: false,
+      earlyClockInMinutes: safeEarlyMinutes,
       reason: "Invalid shift time.",
     };
   }
 
+  const earliestClockInDate = new Date(
+    startTime.getTime() - safeEarlyMinutes * 60 * 1000,
+  );
   const todayUkStr = getUkDateString(now);
   const shiftDateUkStr = getUkDateString(startTime);
+  const earliestUkStr = getUkDateString(earliestClockInDate);
   const isToday = shiftDateUkStr === todayUkStr;
-
-  const isTimeReached = now.getTime() >= startTime.getTime();
-  const isEnded = endTime && !isNaN(endTime.getTime()) ? now.getTime() > endTime.getTime() : false;
+  const isEnded =
+    endTime && !Number.isNaN(endTime.getTime())
+      ? now.getTime() > endTime.getTime()
+      : false;
+  const isTimeReached = now.getTime() >= earliestClockInDate.getTime();
+  const isOngoingOvernight =
+    endTime !== null &&
+    !Number.isNaN(endTime.getTime()) &&
+    now.getTime() >= startTime.getTime() &&
+    now.getTime() <= endTime.getTime();
+  const isWithinDayOrEarlyEdge =
+    isToday ||
+    isOngoingOvernight ||
+    (earliestUkStr === todayUkStr && now.getTime() >= earliestClockInDate.getTime());
   const isStarted = Boolean(shift.isStarted);
   const isDraft = shift.status === "Draft";
   const formattedStartTime = formatUkTime(startTime);
-  const formattedEndTime = endTime && !isNaN(endTime.getTime()) ? formatUkTime(endTime) : undefined;
+  const formattedEndTime =
+    endTime && !Number.isNaN(endTime.getTime())
+      ? formatUkTime(endTime)
+      : undefined;
+  const formattedEarliestClockIn = formatUkTime(earliestClockInDate);
 
   if (isDraft) {
     return {
@@ -65,13 +95,15 @@ export function getShiftClockInEligibility(shift?: {
       isStarted,
       isEnded,
       isDraft,
+      earlyClockInMinutes: safeEarlyMinutes,
       reason: "Shift is in draft status and has not been published yet.",
       formattedStartTime,
       formattedEndTime,
+      formattedEarliestClockIn,
     };
   }
 
-  if (!isToday) {
+  if (!isWithinDayOrEarlyEdge) {
     return {
       canClockIn: false,
       isToday,
@@ -79,9 +111,11 @@ export function getShiftClockInEligibility(shift?: {
       isStarted,
       isEnded,
       isDraft,
+      earlyClockInMinutes: safeEarlyMinutes,
       reason: "Shift is not scheduled for today.",
       formattedStartTime,
       formattedEndTime,
+      formattedEarliestClockIn,
     };
   }
 
@@ -93,9 +127,11 @@ export function getShiftClockInEligibility(shift?: {
       isStarted,
       isEnded,
       isDraft,
+      earlyClockInMinutes: safeEarlyMinutes,
       reason: "Shift has already started.",
       formattedStartTime,
       formattedEndTime,
+      formattedEarliestClockIn,
     };
   }
 
@@ -107,9 +143,11 @@ export function getShiftClockInEligibility(shift?: {
       isStarted,
       isEnded,
       isDraft,
+      earlyClockInMinutes: safeEarlyMinutes,
       reason: "Shift has already ended.",
       formattedStartTime,
       formattedEndTime,
+      formattedEarliestClockIn,
     };
   }
 
@@ -121,9 +159,14 @@ export function getShiftClockInEligibility(shift?: {
       isStarted,
       isEnded,
       isDraft,
-      reason: `Clock in available at ${formattedStartTime}`,
+      earlyClockInMinutes: safeEarlyMinutes,
+      reason:
+        safeEarlyMinutes > 0
+          ? `Clock in opens at ${formattedEarliestClockIn} (${safeEarlyMinutes}m before ${formattedStartTime})`
+          : `Clock in available at ${formattedStartTime}`,
       formattedStartTime,
       formattedEndTime,
+      formattedEarliestClockIn,
     };
   }
 
@@ -134,8 +177,9 @@ export function getShiftClockInEligibility(shift?: {
     isStarted,
     isEnded,
     isDraft,
+    earlyClockInMinutes: safeEarlyMinutes,
     formattedStartTime,
     formattedEndTime,
+    formattedEarliestClockIn,
   };
 }
-

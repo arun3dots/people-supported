@@ -1,4 +1,5 @@
 import { prisma } from '@repo/db';
+import { RotaReadFacade } from '../rota-read/rota-read.facade';
 import {
   NotificationCategory,
   NotificationChannel,
@@ -266,9 +267,11 @@ export const NOTIFICATION_MATRIX: Record<
  */
 export async function resolveMatrixRecipients(params: {
   tenantId: string;
+  branchId?: string;
   rule: MatrixNotificationRule;
   explicitRecipientIds?: string[];
   residentId?: string;
+  rotaRead?: RotaReadFacade;
 }): Promise<string[]> {
   const recipientIds = new Set<string>(params.explicitRecipientIds ?? []);
 
@@ -278,6 +281,14 @@ export async function resolveMatrixRecipients(params: {
         tenantId: params.tenantId,
         isActive: true,
         role: { name: { in: params.rule.recipientRoles } },
+        ...(params.branchId
+          ? {
+              OR: [
+                { branches: { some: { branchId: params.branchId } } },
+                { branches: { none: {} } },
+              ],
+            }
+          : {}),
       },
       select: { id: true },
     });
@@ -287,44 +298,16 @@ export async function resolveMatrixRecipients(params: {
   }
 
   if (params.rule.onShiftRoles && params.rule.onShiftRoles.length > 0) {
-    const now = new Date();
-    const activeAssignments = await prisma.shiftAssignment.findMany({
-      where: {
-        deletedAt: null,
-        shift: {
-          tenantId: params.tenantId,
-          deletedAt: null,
-          startTime: { lte: now },
-          endTime: { gte: now },
-        },
-        ...(params.residentId
-          ? { assignedResidentIds: { has: params.residentId } }
-          : {}),
-        user: {
-          isActive: true,
-          role: { name: { in: params.rule.onShiftRoles } },
-        },
-      },
-      select: { userId: true },
+    const facade = params.rotaRead ?? new RotaReadFacade();
+    const onShiftIds = await facade.getActiveOnShiftUserIds(params.tenantId, {
+      at: new Date(),
+      residentId: params.residentId,
+      branchId: params.branchId,
+      roleNames: params.rule.onShiftRoles,
+      fallbackToBranchStaff: true,
     });
-
-    for (const a of activeAssignments) {
-      recipientIds.add(a.userId);
-    }
-
-    // Fallback: if no active shift assignment matched for this resident, include active users in onShiftRoles
-    if (activeAssignments.length === 0) {
-      const fallbackStaff = await prisma.user.findMany({
-        where: {
-          tenantId: params.tenantId,
-          isActive: true,
-          role: { name: { in: params.rule.onShiftRoles } },
-        },
-        select: { id: true },
-      });
-      for (const s of fallbackStaff) {
-        recipientIds.add(s.id);
-      }
+    for (const uid of onShiftIds) {
+      recipientIds.add(uid);
     }
   }
 

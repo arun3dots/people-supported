@@ -1,11 +1,8 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { prisma } from '@repo/db';
 import { NotificationsService } from '../notifications/notifications.service';
-import {
-  SHIFT_OVERRUN_GRACE_MS,
-  hasContinuousFollowingShiftForUser,
-} from '../shifts/services/shift-continuity.util';
+import { RotaReadFacade } from '../rota-read/rota-read.facade';
 import { formatTime } from '../shifts/services/shift-timing.util';
 
 const DEDUPE_WINDOW_HOURS = 24 * 30;
@@ -14,7 +11,11 @@ const DEDUPE_WINDOW_HOURS = 24 * 30;
 export class ShiftOverrunWorker {
   private readonly logger = new Logger(ShiftOverrunWorker.name);
 
-  constructor(private readonly notificationsService: NotificationsService) {}
+  constructor(
+    private readonly notificationsService: NotificationsService,
+    @Optional()
+    private readonly rotaRead: RotaReadFacade = new RotaReadFacade(),
+  ) {}
 
   /**
    * Notifies respective branch/tenant Admins & Managers when a carer has not
@@ -24,60 +25,15 @@ export class ShiftOverrunWorker {
   @Cron(CronExpression.EVERY_5_MINUTES)
   async handleShiftOverruns(now: Date = new Date()): Promise<void> {
     try {
-      const graceCutoff = new Date(now.getTime() - SHIFT_OVERRUN_GRACE_MS);
-      const openLogs = await prisma.staffShiftLog.findMany({
-        where: {
-          status: 'Started',
-          actualEndTime: null,
-          shift: {
-            deletedAt: null,
-            status: 'Published',
-            endTime: { lte: graceCutoff },
-          },
-        },
-        include: {
-          user: { select: { id: true, fullName: true } },
-          shift: {
-            select: {
-              id: true,
-              tenantId: true,
-              branchId: true,
-              startTime: true,
-              endTime: true,
-              status: true,
-              deletedAt: true,
-              createdById: true,
-              type: { select: { name: true } },
-            },
-          },
-        },
-      });
+      const openLogs = await this.rotaRead.getOverrunShiftLogs(now);
 
       for (const log of openLogs) {
-        if (
-          !log.shift ||
-          log.shift.endTime.getTime() <= log.shift.startTime.getTime()
-        ) {
-          continue;
-        }
-
-        const hasContinuousNext = await hasContinuousFollowingShiftForUser(
-          log.shift.tenantId,
-          log.userId,
-          log.shift,
-        );
-        if (hasContinuousNext) {
-          continue;
-        }
-
         const recipientIds = await this.resolveRespectiveAdminIds(
           log.shift.tenantId,
           log.shift.branchId,
           log.shift.createdById ?? null,
         );
-        if (recipientIds.length === 0) {
-          continue;
-        }
+        if (recipientIds.length === 0) continue;
 
         const carerName = log.user?.fullName || 'Support Worker';
         const shiftName = log.shift.type?.name || 'Scheduled';

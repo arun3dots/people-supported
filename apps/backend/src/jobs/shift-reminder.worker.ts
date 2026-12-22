@@ -1,6 +1,7 @@
-import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
+import { Injectable, Logger, OnModuleInit, Optional } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { prisma } from '@repo/db';
+import { RotaReadFacade } from '../rota-read/rota-read.facade';
 import { ShiftNotificationService } from '../shifts/services/shift-notification.service';
 
 @Injectable()
@@ -9,6 +10,8 @@ export class ShiftReminderWorker implements OnModuleInit {
 
   constructor(
     private readonly shiftNotificationService: ShiftNotificationService,
+    @Optional()
+    private readonly rotaRead: RotaReadFacade = new RotaReadFacade(),
   ) {}
 
   async onModuleInit(): Promise<void> {
@@ -16,49 +19,13 @@ export class ShiftReminderWorker implements OnModuleInit {
   }
 
   /**
-   * Evaluates upcoming published shifts every 5 minutes.
-   * If a shift starts within the next 35 minutes (and hasn't started yet),
-   * checks if a 30-minute reminder has already been sent to assigned staff.
-   * If not, delivers the reminder email and logs an in-app notification.
+   * Evaluates upcoming published working shifts every 5 minutes and dispatches
+   * a deduplicated 30-minute reminder email + in-app alert.
    */
   @Cron('*/5 * * * *')
-  async runUpcomingShiftReminders(): Promise<void> {
-    const now = new Date();
-    const windowStart = new Date(now.getTime() - 10 * 60 * 1000); // 10 minutes grace for boundary overlap
-    const windowEnd = new Date(now.getTime() + 35 * 60 * 1000); // 35 minutes ahead
-
+  async runUpcomingShiftReminders(now: Date = new Date()): Promise<void> {
     try {
-      const upcomingShifts = await prisma.shift.findMany({
-        where: {
-          status: 'Published',
-          deletedAt: null,
-          startTime: {
-            gte: windowStart,
-            lte: windowEnd,
-          },
-          assignments: {
-            some: { deletedAt: null },
-          },
-        },
-        include: {
-          type: true,
-          wing: true,
-          tenant: { select: { name: true } },
-          assignments: {
-            where: { deletedAt: null },
-            include: {
-              user: {
-                select: {
-                  id: true,
-                  email: true,
-                  fullName: true,
-                },
-              },
-            },
-          },
-        },
-      });
-
+      const upcomingShifts = await this.rotaRead.getUpcomingReminderShifts(now);
       if (upcomingShifts.length === 0) return;
 
       for (const shift of upcomingShifts) {
@@ -67,7 +34,6 @@ export class ShiftReminderWorker implements OnModuleInit {
 
           const dedupeActionUrl = `/carer/rota?shiftId=${shift.id}&reminder=30min`;
 
-          // Deduplication: ensure reminder is only sent once per carer per shift
           const existingNotification = await prisma.notification.findFirst({
             where: {
               recipientId: assignment.user.id,
@@ -85,7 +51,7 @@ export class ShiftReminderWorker implements OnModuleInit {
           });
         }
       }
-    } catch (error) {
+    } catch (error: unknown) {
       this.logger.error(
         `Error executing upcoming shift reminder check: ${error instanceof Error ? error.message : String(error)}`,
       );

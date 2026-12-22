@@ -20,6 +20,7 @@ import {
   DatePicker,
 } from "@repo/ui/components/ui";
 import { type UpdateStaffDTO } from "@repo/schema";
+import { StaffEditRotaFields } from "./StaffEditRotaFields";
 
 interface StaffEditEmploymentFieldsProps {
   control: Control<UpdateStaffDTO>;
@@ -29,6 +30,10 @@ interface StaffEditEmploymentFieldsProps {
   departments?: Array<{ id: string; name: string }>;
   startDateValue?: string | Date | null;
   dbsExpiryDateValue?: string | Date | null;
+  nmcPinExpiryValue?: string | Date | null;
+  nmcRevalidationDateValue?: string | Date | null;
+  contractedHoursRaw: string;
+  onContractedHoursRawChange: (val: string) => void;
   setValue: UseFormSetValue<UpdateStaffDTO>;
 }
 
@@ -40,6 +45,10 @@ export function StaffEditEmploymentFields({
   departments,
   startDateValue,
   dbsExpiryDateValue,
+  nmcPinExpiryValue,
+  nmcRevalidationDateValue,
+  contractedHoursRaw,
+  onContractedHoursRawChange,
   setValue,
 }: StaffEditEmploymentFieldsProps) {
   const filteredRoles = React.useMemo(
@@ -53,7 +62,8 @@ export function StaffEditEmploymentFields({
   );
 
   return (
-    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+    <div className="space-y-4">
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-x-4 gap-y-1">
       <div className="space-y-1.5">
         <Label>Role</Label>
         <Controller
@@ -152,6 +162,18 @@ export function StaffEditEmploymentFields({
           errorMessage={errors.dbsExpiryDate?.message}
         />
       </div>
+      </div>
+
+      <StaffEditRotaFields
+        control={control}
+        register={register}
+        errors={errors}
+        setValue={setValue}
+        nmcPinExpiryValue={nmcPinExpiryValue}
+        nmcRevalidationDateValue={nmcRevalidationDateValue}
+        contractedHoursRaw={contractedHoursRaw}
+        onContractedHoursRawChange={onContractedHoursRawChange}
+      />
     </div>
   );
 }

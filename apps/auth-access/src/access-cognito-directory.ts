@@ -9,6 +9,8 @@ import {
   AdminEnableUserCommand,
   AdminGetUserCommand,
   AdminResetUserPasswordCommand,
+  AdminSetUserMFAPreferenceCommand,
+  AdminUserGlobalSignOutCommand,
   CognitoIdentityProviderClient,
   type AttributeType,
 } from "@aws-sdk/client-cognito-identity-provider";
@@ -233,6 +235,19 @@ export class AccessCognitoDirectory {
           return { ok: true };
         case "reset-password":
           await client.send(new AdminResetUserPasswordCommand(base), request);
+          return { ok: true };
+        case "reset-mfa":
+          await client.send(
+            new AdminSetUserMFAPreferenceCommand({
+              ...base,
+              SoftwareTokenMfaSettings: {
+                Enabled: false,
+                PreferredMfa: false,
+              },
+            }),
+            request,
+          );
+          await client.send(new AdminUserGlobalSignOutCommand(base), request);
           return { ok: true };
       }
     } catch {

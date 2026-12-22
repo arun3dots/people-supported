@@ -52,6 +52,48 @@ export const emergencyContactSchema = z.object({
 
 export type EmergencyContactDTO = z.infer<typeof emergencyContactSchema>;
 
+export const nmcPinSchema = z
+  .union([
+    z
+      .string()
+      .trim()
+      .transform((v) => v.toUpperCase())
+      .refine(
+        (v) => v === "" || /^\d{2}[A-Z]\d{4}[A-Z]$/.test(v),
+        "NMC PIN must be 8 characters (e.g. 14B0231E)",
+      ),
+    z.literal(""),
+  ])
+  .optional()
+  .nullable();
+
+const optionalRotaDateSchema = z
+  .union([z.string(), z.date(), z.literal("")])
+  .optional()
+  .nullable()
+  .refine(
+    (v) => !v || v === "" || !Number.isNaN(new Date(v).getTime()),
+    "Invalid date value",
+  );
+
+const optionalContractedHoursSchema = z.coerce
+  .number()
+  .min(0)
+  .max(168)
+  .optional()
+  .nullable();
+
+const staffRotaProfileFields = {
+  nmcPin: nmcPinSchema,
+  nmcPinExpiry: optionalRotaDateSchema,
+  nmcRevalidationDate: optionalRotaDateSchema,
+  wtrOptOut: z.boolean().optional(),
+  wtrOptOutSignedAt: optionalRotaDateSchema,
+  isBankStaff: z.boolean().optional(),
+  defaultOperationalRole: z.string().max(80).optional().nullable(),
+  isDriver: z.boolean().optional(),
+};
+
 export const createStaffSchema = z.object({
   firstName: z.string().optional(),
   middleName: z.string().optional(),
@@ -84,9 +126,10 @@ export const createStaffSchema = z.object({
   branchId: z.string().optional(),
   department: z.string().optional().nullable(),
   contractType: z.string().optional().nullable(),
-  contractedHoursPerWeek: z.coerce.number().optional().nullable(),
+  contractedHoursPerWeek: optionalContractedHoursSchema,
   schemeId: z.string().optional().nullable(),
   propertyId: z.string().optional().nullable(),
+  ...staffRotaProfileFields,
   emergencyContacts: z.array(emergencyContactSchema).optional().nullable(),
 });
 
@@ -127,7 +170,7 @@ export const updateStaffSchema = z.object({
   niNumber: z.string().optional().nullable(),
   dbsNumber: z.string().optional().nullable(),
   contractType: z.string().optional().nullable(),
-  contractedHoursPerWeek: z.coerce.number().optional().nullable(),
+  contractedHoursPerWeek: optionalContractedHoursSchema,
   schemeId: z.string().optional().nullable(),
   propertyId: z.string().optional().nullable(),
   dbsExpiryDate: z.union([z.string(), z.date(), z.literal("")]).optional().nullable(),
@@ -135,6 +178,7 @@ export const updateStaffSchema = z.object({
   address: z.string().optional().nullable(),
   department: z.string().optional().nullable(),
   unitIds: z.array(z.string()).optional(),
+  ...staffRotaProfileFields,
   emergencyContacts: z.array(emergencyContactSchema).optional().nullable(),
 });
 

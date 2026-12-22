@@ -35,6 +35,10 @@ export function usePropertyFormState({
   const [nameError, setNameError] = useState<string | undefined>();
   const [referenceIdError, setReferenceIdError] = useState<string | undefined>();
   const [formError, setFormError] = useState<string | undefined>();
+  const [careSettingOverride, setCareSettingOverride] = useState("");
+  const [latitude, setLatitude] = useState("");
+  const [longitude, setLongitude] = useState("");
+  const [geofenceRadiusMeters, setGeofenceRadiusMeters] = useState("");
 
   useEffect(() => {
     if (!isOpen) return;
@@ -70,6 +74,14 @@ export function usePropertyFormState({
       );
       setFacilities(pd.facilities ?? []);
       setFeaturesAndAccessibility(pd.featuresAndAccessibility ?? []);
+      setCareSettingOverride(initialData.careSettingOverride || "");
+      setLatitude(initialData.latitude != null ? String(initialData.latitude) : "");
+      setLongitude(initialData.longitude != null ? String(initialData.longitude) : "");
+      setGeofenceRadiusMeters(
+        initialData.geofenceRadiusMeters != null
+          ? String(initialData.geofenceRadiusMeters)
+          : "",
+      );
       setRooms(
         (initialData.roomTenancies ?? []).map((r) => ({
           id: r.id,
@@ -97,6 +109,10 @@ export function usePropertyFormState({
       setFacilities([]);
       setFeaturesAndAccessibility([]);
       setRooms([]);
+      setCareSettingOverride("");
+      setLatitude("");
+      setLongitude("");
+      setGeofenceRadiusMeters("");
     }
   }, [isOpen, initialData, schemes]);
 
@@ -169,6 +185,14 @@ export function usePropertyFormState({
     setReferenceIdError,
     formError,
     setFormError,
+    careSettingOverride,
+    setCareSettingOverride,
+    latitude,
+    setLatitude,
+    longitude,
+    setLongitude,
+    geofenceRadiusMeters,
+    setGeofenceRadiusMeters,
     handleCapacityChange,
   };
 }

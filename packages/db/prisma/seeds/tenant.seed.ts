@@ -38,6 +38,7 @@ export async function seedTenant(prisma: PrismaClient): Promise<void> {
       addressLine1: "124 St John's Way",
       city: "Oxford",
       postcode: "OX1 2JD",
+      careSetting: "DualRegistered",
       status: "Active",
     },
     create: {
@@ -48,26 +49,43 @@ export async function seedTenant(prisma: PrismaClient): Promise<void> {
       addressLine1: "124 St John's Way",
       city: "Oxford",
       postcode: "OX1 2JD",
+      careSetting: "DualRegistered",
       status: "Active",
+    },
+  });
+
+  await prisma.branchRotaPolicy.upsert({
+    where: { branchId: mainBranch.id },
+    update: {},
+    create: {
+      tenantId: demoTenant.id,
+      branchId: mainBranch.id,
     },
   });
 
   // 3. Wings
   const wings = [
-    { id: "demo-wing-north", name: "North Wing", code: "NW" },
-    { id: "demo-wing-south", name: "South Wing", code: "SW" },
+    { id: "demo-wing-north", name: "North Wing", code: "NW", careSettingOverride: "NursingCare" },
+    { id: "demo-wing-south", name: "South Wing", code: "SW", careSettingOverride: "ResidentialCare" },
   ];
 
   for (const w of wings) {
     await prisma.wing.upsert({
       where: { id: w.id },
-      update: { branchId: mainBranch.id, name: w.name, code: w.code, status: "Active" },
+      update: {
+        branchId: mainBranch.id,
+        name: w.name,
+        code: w.code,
+        careSettingOverride: w.careSettingOverride,
+        status: "Active",
+      },
       create: {
         id: w.id,
         tenantId: demoTenant.id,
         branchId: mainBranch.id,
         name: w.name,
         code: w.code,
+        careSettingOverride: w.careSettingOverride,
         status: "Active",
       },
     });
