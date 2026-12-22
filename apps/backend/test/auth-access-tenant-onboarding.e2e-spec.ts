@@ -2,7 +2,6 @@ import { type INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { prisma } from '@repo/db';
 import { accessConsoleSchema, EMPTY_ROLE_PERMISSIONS } from '@repo/schema';
-import * as bcrypt from 'bcrypt';
 import cookieParser from 'cookie-parser';
 import { randomBytes, randomUUID } from 'node:crypto';
 import request from 'supertest';
@@ -46,7 +45,7 @@ describeFixture(
     const verificationMail = jest.fn().mockResolvedValue(undefined);
     const notificationMail = jest.fn().mockResolvedValue(undefined);
     const superAdminEmail = `superadmin-${randomUUID()}@example.invalid`;
-    const superAdminPassword = 'SuperAdminFixture123!';
+    const superAdminSub = randomUUID();
     let superAdminCookie: string;
     const previousPaymentProvider = process.env.PAYMENT_PROVIDER;
 
@@ -84,6 +83,7 @@ describeFixture(
         AUTH_ACCESS_ENROLLMENT_MODE: 'dynamic',
         AUTH_ACCESS_AUTO_SYNC_PRODUCT: 'true',
         AUTH_ACCESS_TENANT_CACHE_TTL_MS: '60000',
+        PLATFORM_ADMIN_EMAILS: superAdminEmail,
         PAYMENT_PROVIDER: 'manual',
       });
 
@@ -103,7 +103,8 @@ describeFixture(
           fullName: 'Fixture SuperAdmin',
           roleId: superAdminRole.id,
           tenantId: null,
-          passwordHash: await bcrypt.hash(superAdminPassword, 4),
+          cognitoSub: superAdminSub,
+          authMode: 'Cognito',
           emailVerified: true,
           isActive: true,
         },
@@ -135,11 +136,7 @@ describeFixture(
       app.setGlobalPrefix('api');
       await app.init();
 
-      const loginRes = await api()
-        .post('/api/auth/login')
-        .send({ email: superAdminEmail, password: superAdminPassword })
-        .expect(201);
-      superAdminCookie = findCookie(loginRes, 'access_token');
+      superAdminCookie = await cognitoLogin(superAdminSub);
     }, 30_000);
 
     afterAll(async () => {
@@ -227,7 +224,7 @@ describeFixture(
       await api()
         .post('/api/auth/login')
         .send({ email: adminEmail, password: 'WrongPassword123!' })
-        .expect(401);
+        .expect(404);
 
       await api()
         .patch(`/api/super-admin/tenants/${newTenantId}/status`)

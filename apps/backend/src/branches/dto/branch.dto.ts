@@ -21,6 +21,27 @@ export class CreateBranchDto implements Schema.CreateBranchDTO {
   postcode?: string;
 
   @ApiProperty({
+    example: 'SupportedLiving',
+    enum: [
+      'SupportedLiving',
+      'ResidentialCare',
+      'NursingCare',
+      'DualRegistered',
+    ],
+    required: false,
+  })
+  careSetting?: Schema.CareSettingDTO | null;
+
+  @ApiProperty({ example: 53.4808, required: false })
+  latitude?: number | null;
+
+  @ApiProperty({ example: -2.2426, required: false })
+  longitude?: number | null;
+
+  @ApiProperty({ example: 150, required: false })
+  geofenceRadiusMeters?: number | null;
+
+  @ApiProperty({
     example: 'Active',
     enum: ['Active', 'Inactive'],
     required: false,
@@ -46,6 +67,27 @@ export class UpdateBranchDto implements Schema.UpdateBranchDTO {
 
   @ApiProperty({ example: 'M1 2AB', required: false })
   postcode?: string;
+
+  @ApiProperty({
+    example: 'DualRegistered',
+    enum: [
+      'SupportedLiving',
+      'ResidentialCare',
+      'NursingCare',
+      'DualRegistered',
+    ],
+    required: false,
+  })
+  careSetting?: Schema.CareSettingDTO | null;
+
+  @ApiProperty({ example: 53.4808, required: false })
+  latitude?: number | null;
+
+  @ApiProperty({ example: -2.2426, required: false })
+  longitude?: number | null;
+
+  @ApiProperty({ example: 150, required: false })
+  geofenceRadiusMeters?: number | null;
 
   @ApiProperty({
     example: 'Inactive',

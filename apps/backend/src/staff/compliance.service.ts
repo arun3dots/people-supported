@@ -68,6 +68,7 @@ export class ComplianceService {
         expiryDate: dto.expiryDate ? new Date(dto.expiryDate) : null,
         followUpDate,
         workRestrictions: dto.workRestrictions,
+        maxHoursPerWeek: dto.maxHoursPerWeek ?? null,
         documentUrl: dto.documentUrl,
       },
       update: {
@@ -86,6 +87,9 @@ export class ComplianceService {
         expiryDate: dto.expiryDate ? new Date(dto.expiryDate) : undefined,
         followUpDate: followUpDate ?? undefined,
         workRestrictions: dto.workRestrictions,
+        ...(dto.maxHoursPerWeek !== undefined
+          ? { maxHoursPerWeek: dto.maxHoursPerWeek }
+          : {}),
         documentUrl: dto.documentUrl,
       },
     });

@@ -1,17 +1,11 @@
 "use client";
 
 import { useState, useMemo } from "react";
-import { useRouter } from "next/navigation";
-import { useQueryClient } from "@tanstack/react-query";
 import { Plus } from "lucide-react";
-import { GET_STAFF } from "@repo/endpoints";
-import { toast } from "@repo/ui/components/ui";
 import {
   useGetStaffQuery,
   useGetPaginatedStaffQuery,
 } from "../../../../lib/queries/staff";
-import { useUpdateStaffStatusMutationQuery } from "../../../../lib/queries/staff/useUpdateStaffStatusMutationQuery";
-import { useDeleteStaffMutationQuery } from "../../../../lib/queries/staff/useDeleteStaffMutationQuery";
 import { useGetRolesListQuery } from "../../../../lib/queries/role/useGetRolesListQuery";
 import { useGetSchemesQuery } from "../../../../lib/queries/facility/useGetSchemesQuery";
 import { useGetPropertiesQuery } from "../../../../lib/queries/facility/useGetPropertiesQuery";
@@ -25,6 +19,8 @@ import { StaffFilterSection } from "./components/StaffFilterSection";
 import { useStaffColumns } from "./components/useStaffColumns";
 import { StaffCard } from "./components/StaffCardGrid";
 import { AddStaffMemberModal } from "./components/AddStaffMemberModal";
+import { InviteManagedStaffModal } from "./components/InviteManagedStaffModal";
+import { useStaffDirectoryActions } from "./components/useStaffDirectoryActions";
 import { resolveStaffLocation } from "./components/staffUtils";
 
 const STAFF_FILTERS = {
@@ -35,12 +31,27 @@ const STAFF_FILTERS = {
 } as const;
 
 export function StaffDirectory() {
-  const router = useRouter();
-  const queryClient = useQueryClient();
-
-  const [deleteId, setDeleteId] = useState<string | null>(null);
-  const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [roleCategory, setRoleCategory] = useState<string>("all");
+
+  const {
+    defaultBranchId,
+    canManageAccounts,
+    managedDirectory,
+    managedByUserId,
+    deleteId,
+    setDeleteId,
+    isAddModalOpen,
+    setIsAddModalOpen,
+    isInviteModalOpen,
+    setIsInviteModalOpen,
+    pendingActionUserId,
+    toggleStatus,
+    handleManagedAction,
+    handleViewProfile,
+    openAddStaff,
+    confirmDelete,
+    isDeleting,
+  } = useStaffDirectoryActions();
 
   const {
     page,
@@ -175,53 +186,13 @@ export function StaffDirectory() {
     });
   }, [rawStaffList, roleCategory, selectedScheme, selectedProperty, schemes, properties]);
 
-  const statusMutation = useUpdateStaffStatusMutationQuery({
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: [GET_STAFF] });
-      toast({
-        title: "Success",
-        description: "Staff status updated successfully",
-        variant: "success",
-      });
-    },
-    onError: (error) => {
-      toast({
-        title: "Error",
-        description: error.message || "Failed to update status",
-        variant: "error",
-      });
-    },
-  });
-
-  const deleteMutation = useDeleteStaffMutationQuery({
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: [GET_STAFF] });
-      setDeleteId(null);
-      toast({
-        title: "Success",
-        description: "Staff member removed successfully",
-        variant: "success",
-      });
-    },
-    onError: (error) => {
-      toast({
-        title: "Error",
-        description: error.message || "Failed to remove staff",
-        variant: "error",
-      });
-    },
-  });
-
-  const toggleStatus = (id: string, currentStatus: boolean) => {
-    statusMutation.mutate({
-      id,
-      payload: { status: currentStatus ? "Inactive" : "Active" },
-    });
-  };
-
   const columns = useStaffColumns({
     onToggleStatus: toggleStatus,
     onDelete: setDeleteId,
+    onViewProfile: handleViewProfile,
+    managedByUserId: canManageAccounts ? managedByUserId : undefined,
+    onManagedAction: canManageAccounts ? handleManagedAction : undefined,
+    pendingActionUserId,
     schemes,
     properties,
   });
@@ -233,13 +204,7 @@ export function StaffDirectory() {
         description="Manage staff profiles, roles, qualifications, training and compliance records."
         overviewTitle="Staff Directory"
         storageKey="staff_directory_view_mode"
-        onAdd={() => {
-          if (process.env.NEXT_PUBLIC_COGNITO_PROVISIONING_ENABLED === "true") {
-            router.push("/admin/staff/managed-accounts");
-          } else {
-            setIsAddModalOpen(true);
-          }
-        }}
+        onAdd={openAddStaff}
         addLabel="Add Staff"
         addIcon={<Plus className="size-4" />}
         stats={<StaffStatCards staff={allStaff} />}
@@ -271,6 +236,9 @@ export function StaffDirectory() {
           <StaffCard
             key={member.id}
             member={member}
+            managedAccount={
+              canManageAccounts ? managedByUserId.get(member.id) : undefined
+            }
             schemes={schemes}
             properties={properties}
             showRightDivider={
@@ -278,9 +246,13 @@ export function StaffDirectory() {
             }
             onToggleStatus={toggleStatus}
             onDelete={setDeleteId}
+            onManagedAction={
+              canManageAccounts ? handleManagedAction : undefined
+            }
+            onViewProfile={handleViewProfile}
           />
         )}
-        onRowClick={(member) => router.push(`/admin/staff/${member.id}`)}
+        onRowClick={(member) => handleViewProfile(member.id)}
         isLoading={isLoading}
         isError={isError}
         errorMessage="Error loading staff directory. Please try again."
@@ -297,7 +269,6 @@ export function StaffDirectory() {
         }}
       />
 
-      {/* Add Staff Member Modal */}
       <AddStaffMemberModal
         open={isAddModalOpen}
         onOpenChange={setIsAddModalOpen}
@@ -306,13 +277,21 @@ export function StaffDirectory() {
         roles={roles ?? []}
       />
 
+      <InviteManagedStaffModal
+        open={isInviteModalOpen}
+        onOpenChange={setIsInviteModalOpen}
+        roles={managedDirectory?.roles ?? []}
+        branches={managedDirectory?.branches ?? []}
+        defaultBranchId={defaultBranchId}
+      />
+
       <DeleteConfirmDialog
         isOpen={!!deleteId}
         title="Remove Staff Member"
         description="Are you sure you want to remove this staff member? This will deactivate their account and soft-delete their record per CQC guidelines."
         onOpenChange={(open) => !open && setDeleteId(null)}
-        onConfirm={() => deleteId && deleteMutation.mutate(deleteId)}
-        isDeleting={deleteMutation.isPending}
+        onConfirm={confirmDelete}
+        isDeleting={isDeleting}
       />
     </>
   );

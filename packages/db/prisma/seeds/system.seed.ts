@@ -1,5 +1,6 @@
 import { PrismaClient } from "../../src/generated/client";
 import * as bcrypt from "bcrypt";
+import { SYSTEM_RISK_TEMPLATES } from "./risk-templates.data";
 
 // Canonical permission object — matches @repo/schema rolePermissionsSchema.
 function perms(opts: {
@@ -15,6 +16,16 @@ function perms(opts: {
     delete: boolean;
     approve: boolean;
     manageTemplates: boolean;
+  }>;
+  rota?: Partial<{
+    read: boolean;
+    write: boolean;
+    publish: boolean;
+    delete: boolean;
+    overrideCompliance: boolean;
+    manageRequests: boolean;
+    manageAgency: boolean;
+    managePolicy: boolean;
   }>;
 }) {
   const m = (p?: { read?: boolean; write?: boolean; delete?: boolean }) => ({
@@ -36,12 +47,43 @@ function perms(opts: {
       approve: !!opts.riskAssessments?.approve,
       manageTemplates: !!opts.riskAssessments?.manageTemplates,
     },
+    rota: {
+      read: !!opts.rota?.read,
+      write: !!opts.rota?.write,
+      publish: !!opts.rota?.publish,
+      delete: !!opts.rota?.delete,
+      overrideCompliance: !!opts.rota?.overrideCompliance,
+      manageRequests: !!opts.rota?.manageRequests,
+      manageAgency: !!opts.rota?.manageAgency,
+      managePolicy: !!opts.rota?.managePolicy,
+    },
   };
 }
 
 const ALL = { read: true, write: true, delete: true };
 const READ = { read: true, write: false, delete: false };
 const READ_WRITE = { read: true, write: true, delete: false };
+const ROTA_ALL = {
+  read: true,
+  write: true,
+  publish: true,
+  delete: true,
+  overrideCompliance: true,
+  manageRequests: true,
+  manageAgency: true,
+  managePolicy: true,
+};
+const ROTA_MANAGER = {
+  read: true,
+  write: true,
+  publish: true,
+  delete: true,
+  overrideCompliance: true,
+  manageRequests: true,
+  manageAgency: true,
+  managePolicy: false,
+};
+const ROTA_READ = { read: true };
 
 export interface SeedSystemOptions {
   /**
@@ -72,6 +114,7 @@ export async function seedSystem(
         payments: ALL,
         settings: ALL,
         riskAssessments: { read: true, write: true, delete: true, approve: true, manageTemplates: true },
+        rota: ROTA_ALL,
       }),
       tenantId: null,
     },
@@ -87,6 +130,7 @@ export async function seedSystem(
         payments: ALL,
         settings: ALL,
         riskAssessments: { read: true, write: true, delete: true, approve: true, manageTemplates: true },
+        rota: ROTA_ALL,
       }),
       tenantId: null,
     },
@@ -102,6 +146,7 @@ export async function seedSystem(
         payments: READ,
         settings: READ,
         riskAssessments: { read: true, write: true, delete: false, approve: true, manageTemplates: false },
+        rota: ROTA_MANAGER,
       }),
       tenantId: null,
     },
@@ -117,6 +162,7 @@ export async function seedSystem(
         payments: {},
         settings: {},
         riskAssessments: { read: true, write: true, delete: false, approve: false, manageTemplates: false },
+        rota: ROTA_READ,
       }),
       tenantId: null,
     },
@@ -132,6 +178,7 @@ export async function seedSystem(
         payments: {},
         settings: {},
         riskAssessments: { read: true, write: true, delete: true, approve: false, manageTemplates: false },
+        rota: ROTA_READ,
       }),
       tenantId: null,
     },
@@ -147,6 +194,7 @@ export async function seedSystem(
         payments: {},
         settings: {},
         riskAssessments: { read: true, write: true, delete: true, approve: false, manageTemplates: false },
+        rota: {},
       }),
       tenantId: null,
     },
@@ -183,23 +231,32 @@ export async function seedSystem(
     const passwordHash = await bcrypt.hash(plainPassword, 10);
 
     for (const email of adminEmails) {
-      await prisma.user.upsert({
-        where: { email },
-        update: {
-          passwordHash,
-          roleId: "sys-role-superadmin",
-          tenantId: null,
-        },
-        create: {
-          email,
-          passwordHash,
-          fullName: "System Administrator",
-          roleId: "sys-role-superadmin",
-          tenantId: null,
-          isActive: true,
-          emailVerified: true,
-        },
+      const existing = await prisma.user.findFirst({
+        where: { email, tenantId: null },
+        select: { id: true },
       });
+      if (existing) {
+        await prisma.user.update({
+          where: { id: existing.id },
+          data: {
+            passwordHash,
+            roleId: "sys-role-superadmin",
+            tenantId: null,
+          },
+        });
+      } else {
+        await prisma.user.create({
+          data: {
+            email,
+            passwordHash,
+            fullName: "System Administrator",
+            roleId: "sys-role-superadmin",
+            tenantId: null,
+            isActive: true,
+            emailVerified: true,
+          },
+        });
+      }
     }
     console.log(`- Seeded platform super admins: ${adminEmails.join(", ")}`);
   } else {
@@ -245,117 +302,12 @@ export async function seedSystem(
   console.log(`- Seeded subscription packages`);
 
   // 4. System Risk Assessment Templates
-  const riskTemplates = [
-    {
-      id: "00000000-0000-4000-a000-000000000001",
-      name: "Falls Risk",
-      category: "Clinical",
-      hazardDescription: "Risk of resident falling resulting in injury, particularly in mobility-impaired or cognitively impaired residents.",
-      tool: "Morse Fall Scale",
-      defaultLikelihood: 3,
-      defaultSeverity: 4,
-      defaultControls: [
-        "Place call bell within reach at all times",
-        "Use bed/chair sensor where appropriate",
-        "Ensure mobility aids are present, working, and used",
-        "Footwear check on each shift",
-      ],
-      isSystem: true,
-      tenantId: null,
-    },
-    {
-      id: "00000000-0000-4000-a000-000000000002",
-      name: "Pressure Ulcer Risk",
-      category: "Clinical",
-      hazardDescription: "Risk of pressure ulcer development, especially in immobile, malnourished, or incontinent residents.",
-      tool: "Braden Scale",
-      defaultLikelihood: 3,
-      defaultSeverity: 4,
-      defaultControls: [
-        "Two-hourly repositioning schedule",
-        "Pressure-relieving mattress in use",
-        "Daily skin inspection at each personal care episode",
-        "Maintain hydration and nutrition",
-      ],
-      isSystem: true,
-      tenantId: null,
-    },
-    {
-      id: "00000000-0000-4000-a000-000000000003",
-      name: "Medication Risk",
-      category: "Clinical",
-      hazardDescription: "Risk of medication error, omission, or adverse reaction during MAR administration.",
-      tool: "MAR Audit",
-      defaultLikelihood: 2,
-      defaultSeverity: 4,
-      defaultControls: [
-        "Two-staff check for controlled drugs",
-        "Verify resident identity before each dose",
-        "Document each administration in MAR immediately",
-        "Report any omission or error within the same shift",
-      ],
-      isSystem: true,
-      tenantId: null,
-    },
-    {
-      id: "00000000-0000-4000-a000-000000000004",
-      name: "Fire Safety",
-      category: "Building",
-      hazardDescription: "Risk of fire and impact on resident evacuation, particularly for residents requiring assistance.",
-      tool: "PEEP",
-      defaultLikelihood: 1,
-      defaultSeverity: 5,
-      defaultControls: [
-        "Personal Emergency Evacuation Plan (PEEP) on file",
-        "Evacuation aids available in room",
-        "Fire doors not propped open",
-        "Monthly fire drill attendance recorded",
-      ],
-      isSystem: true,
-      tenantId: null,
-    },
-    {
-      id: "00000000-0000-4000-a000-000000000005",
-      name: "Nutrition / Hydration Risk",
-      category: "Clinical",
-      hazardDescription: "Risk of malnutrition or dehydration affecting health, recovery, or skin integrity.",
-      tool: "MUST",
-      defaultLikelihood: 3,
-      defaultSeverity: 3,
-      defaultControls: [
-        "Food and fluid chart in use",
-        "Weekly weight check",
-        "SaLT referral if swallowing concerns",
-        "Fortified diet plan agreed with dietitian",
-      ],
-      isSystem: true,
-      tenantId: null,
-    },
-    {
-      id: "00000000-0000-4000-a000-000000000006",
-      name: "Behaviour / Cognitive Risk",
-      category: "Behavioral",
-      hazardDescription: "Risk of distressed behaviour, wandering, or harm to self/others associated with cognitive impairment.",
-      tool: "CMAI",
-      defaultLikelihood: 3,
-      defaultSeverity: 3,
-      defaultControls: [
-        "Behaviour-monitoring chart in use",
-        "Familiar carer assignment where possible",
-        "Engagement / activity plan in place",
-        "Door-monitoring during high-risk periods",
-      ],
-      isSystem: true,
-      tenantId: null,
-    },
-  ];
-
-  for (const t of riskTemplates) {
+  for (const t of SYSTEM_RISK_TEMPLATES) {
     await prisma.riskTemplate.upsert({
       where: { id: t.id },
       update: t,
       create: t,
     });
   }
-  console.log(`- Seeded ${riskTemplates.length} system risk templates`);
+  console.log(`- Seeded ${SYSTEM_RISK_TEMPLATES.length} system risk templates`);
 }

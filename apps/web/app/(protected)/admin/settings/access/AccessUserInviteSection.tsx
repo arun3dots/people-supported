@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   CREATE_MANAGED_STAFF,
   GET_MANAGED_STAFF,
+  GET_STAFF,
   MANAGED_STAFF_ACTION,
 } from "@repo/endpoints";
 import {
@@ -35,6 +36,7 @@ export function AccessUserInviteSection() {
   const refreshAccessData = async () => {
     await Promise.all([
       client.invalidateQueries({ queryKey: key }),
+      client.invalidateQueries({ queryKey: [GET_STAFF] }),
       client.invalidateQueries({ queryKey: ["access-console"] }),
     ]);
   };

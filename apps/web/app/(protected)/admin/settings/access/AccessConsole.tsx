@@ -19,6 +19,14 @@ const labels: Record<string, string> = {
   "riskAssessments.delete": "Delete risk assessment drafts",
   "riskAssessments.approve": "Approve risk assessments",
   "riskAssessments.manageTemplates": "Manage risk assessment templates",
+  "rota.read": "View rotas, safe staffing, and schedules",
+  "rota.write": "Create and edit shifts and slot assignments",
+  "rota.publish": "Publish and lock/unlock rota periods",
+  "rota.delete": "Delete shifts and rota templates",
+  "rota.overrideCompliance": "Override compliance warnings with audit reason",
+  "rota.manageRequests": "Manage leave, shift swaps, and open-shift claims",
+  "rota.manageAgency": "Manage external agency bookings and spend",
+  "rota.managePolicy": "Configure care setting, safe-staffing rules, and patterns",
 };
 
 export function AccessConsole() {

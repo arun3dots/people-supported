@@ -23,6 +23,7 @@ import {
   DEFAULT_ACCESSIBILITY_OPTIONS,
 } from "./AddPropertyRoomsSection";
 import { AddPropertyFormFields } from "./AddPropertyFormFields";
+import { WingSettingGeofenceFields } from "./WingSettingGeofenceFields";
 import { buildInitialRooms, filterEligibleManagers } from "./addPropertyUtils";
 import { usePropertyFormState } from "./usePropertyFormState";
 
@@ -93,6 +94,14 @@ export function AddPropertyModal({
     setReferenceIdError,
     formError,
     setFormError,
+    careSettingOverride,
+    setCareSettingOverride,
+    latitude,
+    setLatitude,
+    longitude,
+    setLongitude,
+    geofenceRadiusMeters,
+    setGeofenceRadiusMeters,
     handleCapacityChange,
   } = usePropertyFormState({ isOpen, initialData, schemes });
 
@@ -152,6 +161,17 @@ export function AddPropertyModal({
       featuresAndAccessibility,
     };
 
+    const rotaFields = {
+      careSettingOverride: careSettingOverride
+        ? (careSettingOverride as "SupportedLiving" | "ResidentialCare" | "NursingCare")
+        : null,
+      latitude: latitude.trim() ? Number(latitude) : null,
+      longitude: longitude.trim() ? Number(longitude) : null,
+      geofenceRadiusMeters: geofenceRadiusMeters.trim()
+        ? Number(geofenceRadiusMeters)
+        : null,
+    };
+
     setFormError(undefined);
     try {
       if (isEdit && initialData && onUpdate) {
@@ -161,6 +181,7 @@ export function AddPropertyModal({
           schemeId: resolvedSchemeId,
           primaryContact: selectedManager?.fullName || undefined,
           status,
+          ...rotaFields,
           propertyDetails,
           rooms: effectiveRooms,
         });
@@ -171,6 +192,7 @@ export function AddPropertyModal({
           schemeId: resolvedSchemeId,
           primaryContact: selectedManager?.fullName || undefined,
           status,
+          ...rotaFields,
           propertyDetails,
           rooms: effectiveRooms,
         });
@@ -255,6 +277,17 @@ export function AddPropertyModal({
               staffList={eligibleManagers}
               status={status}
               onStatusChange={setStatus}
+            />
+
+            <WingSettingGeofenceFields
+              careSettingOverride={careSettingOverride}
+              onCareSettingOverrideChange={setCareSettingOverride}
+              latitude={latitude}
+              onLatitudeChange={setLatitude}
+              longitude={longitude}
+              onLongitudeChange={setLongitude}
+              geofenceRadiusMeters={geofenceRadiusMeters}
+              onGeofenceRadiusMetersChange={setGeofenceRadiusMeters}
             />
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2">

@@ -1,157 +1,121 @@
 "use client";
 
 import React from "react";
-import { format } from "date-fns";
-import { ArrowLeftRight, Bed, Moon } from "lucide-react";
+import { toUkDateKey } from "@repo/rota-engine";
 import {
-  Button, Card, EmptyState, Table, TableBody, TableCell,
-  TableHead, TableHeader, TableRow, Text,
+  Card,
+  EmptyState,
+  Table,
+  TableBody,
+  TableHead,
+  TableHeader,
+  TableRow,
+  Text,
 } from "@repo/ui/components/ui";
-import { WeekNavigator } from "./WeekNavigator";
 import { cn } from "@repo/ui/lib/utils";
 import type { PropertyItem, SchemeItem } from "../../../../../../lib/types/facility";
+import type {
+  ShiftRoleSlotItem,
+  StaffAvailabilityItem,
+} from "../../../../../../lib/types/rota";
 import type { Shift } from "../../../../../../lib/types/shifts";
 import type { StaffMember } from "../../../../../../lib/types/staff";
-import {
-  getCareBlockAppearance, getShiftAssignedResidentIds,
-  getShiftDateStr, resolveStaffLocation,
-} from "./rotaDataUtils";
+import { StaffGridOpenSlotsRow } from "./StaffGridOpenSlotsRow";
+import { StaffGridRow } from "./StaffGridRow";
 
 export interface DayColumnInfo {
   key: string;
   dayName: string;
   dayNumber: string;
   dateStr: string;
+  dayOfWeek?: number;
 }
 
 interface WeeklyRotaScheduleTableProps {
   days: DayColumnInfo[];
+  horizonWeeks?: number;
   staffList: StaffMember[];
   shifts: Shift[];
+  availabilities?: StaffAvailabilityItem[];
   schemes?: SchemeItem[];
   properties?: PropertyItem[];
-  activeCareTypeFilter: string;
   isLocked?: boolean;
   onSelectShift: (shift: Shift, staffName: string, dayLabel: string) => void;
   onAddShiftBlock: (staff: StaffMember, day: DayColumnInfo) => void;
-  onReassignStaff: (staff: StaffMember) => void;
-  currentDate?: Date;
-  onPreviousWeek?: () => void;
-  onNextWeek?: () => void;
-  onCurrentWeek?: () => void;
-  onSelectDate?: (date: Date) => void;
+  onSelectOpenSlot?: (shift: Shift, slot: ShiftRoleSlotItem) => void;
 }
-
-const LEGEND_ITEMS = [
-  { label: "Shared", dotClass: "bg-sky-500" },
-  { label: "1:1", dotClass: "bg-emerald-500" },
-  { label: "2:1", dotClass: "bg-indigo-500" },
-  { label: "Sleep-in", dotClass: "bg-amber-500" },
-  { label: "Waking Night", dotClass: "bg-rose-500" },
-];
 
 export function WeeklyRotaScheduleTable({
   days,
+  horizonWeeks = 1,
   staffList,
   shifts,
+  availabilities = [],
   schemes = [],
   properties = [],
   isLocked = false,
   onSelectShift,
   onAddShiftBlock,
-  onReassignStaff,
-  currentDate,
-  onPreviousWeek,
-  onNextWeek,
-  onCurrentWeek,
-  onSelectDate,
+  onSelectOpenSlot,
 }: WeeklyRotaScheduleTableProps): React.JSX.Element {
-  const todayDateStr = format(new Date(), "yyyy-MM-dd");
-
-  const getShiftsForStaffAndDay = (
-    staffId: string,
-    dayDateStr: string,
-  ): Shift[] => {
-    return shifts
-      .filter((s) => {
-        if (s.status === "Cancelled") return false;
-        const hasStaff =
-          s.userIds?.includes(staffId) ||
-          s.assignments?.some((a) => a.userId === staffId);
-        if (!hasStaff) return false;
-        return getShiftDateStr(s) === dayDateStr;
-      })
-      .sort(
-        (a, b) =>
-          new Date(a.startTime).getTime() - new Date(b.startTime).getTime(),
-      );
-  };
+  const todayDateStr = toUkDateKey(new Date());
 
   return (
     <Card
-      variant="surface"
-      border="default"
-      className="p-5 lg:p-6 gap-0 border-none shadow-none font-sans"
+      variant="white"
+      className="p-4 sm:p-5 rounded-2xl border border-slate-200/80 shadow-xs font-sans gap-0"
     >
-      {/* Pack Header & Controls */}
-      <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3.5 pb-4 border-b border-border-secondary/50 mb-4">
-        <div className="min-w-0">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-4 border-b border-slate-100 mb-3">
+        <div>
           <Text as="h2" size="base" weight="semibold" className="text-slate-900">
-            Weekly Staff Rota &amp; Care Type Schedule
+            Staff Grid &amp; Open / Agency Coverage
           </Text>
-          <Text size="md" variant="muted">
-            Click any shift block to view the people supported, medication rounds, 1:1 tasks or reassign cover.
+          <Text size="sm" variant="muted">
+            Contracted hours, WTR/visa meters, availability preferences, and
+            unfilled open/agency slots.
           </Text>
         </div>
-        <div className="flex flex-wrap items-center gap-2.5 sm:gap-3 min-w-0">
-          {onPreviousWeek && onNextWeek && (
-            <WeekNavigator
-              currentDate={currentDate ?? new Date()}
-              onPreviousWeek={onPreviousWeek}
-              onNextWeek={onNextWeek}
-              onCurrentWeek={onCurrentWeek}
-            />
-          )}
-
-          <div className="flex flex-wrap items-center gap-2.5 sm:gap-3 sm:pl-3 sm:border-l sm:border-slate-200">
-            {LEGEND_ITEMS.map((item) => (
-              <Text
-                key={item.label}
-                as="span"
-                size="sm"
-                weight="medium"
-                className="text-slate-600 inline-flex items-center gap-1.5"
-              >
-                <span className={cn("size-2 rounded-full", item.dotClass)} />
-                {item.label}
-              </Text>
-            ))}
-          </div>
+        <div className="flex flex-wrap items-center gap-3 text-xs text-slate-600">
+          <span className="inline-flex items-center gap-1.5">
+            <span className="size-2 rounded-full bg-amber-500" /> Open / Offered
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="size-2 rounded-full bg-indigo-500" /> Agency
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="size-2 rounded-full bg-emerald-500" /> Assigned
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="size-2 rounded-full bg-rose-500" /> Night / Alert
+          </span>
         </div>
       </div>
 
       {staffList.length === 0 ? (
         <EmptyState
-          title="No staff members available"
-          description="Add staff members in the Staff Directory to begin scheduling weekly shifts."
+          title="No staff members match the active filters"
+          description="Adjust filters or add staff in the Staff Directory to schedule shifts."
         />
       ) : (
         <div className="w-full overflow-x-auto">
-          <Table className="min-w-[900px] border-collapse">
+          <Table className="min-w-[920px] border-collapse">
             <TableHeader>
-              <TableRow className="border-b border-border-secondary/50 hover:bg-transparent">
-                <TableHead className="w-[240px] py-3 px-3.5 font-medium text-slate-600">
-                  Staff Member
+              <TableRow className="border-b border-slate-200 hover:bg-transparent">
+                <TableHead className="w-64 py-2.5 px-3 font-semibold text-slate-700 sticky left-0 bg-white z-10">
+                  Staff Member &amp; Hours
                 </TableHead>
                 {days.map((d) => (
                   <TableHead
                     key={d.key}
-                    className="py-3 px-2 text-center min-w-[96px]"
+                    className={cn(
+                      "py-2.5 px-2 text-center min-w-28",
+                      d.dateStr === todayDateStr && "bg-emerald-50/50",
+                    )}
                   >
-                    <Text size="md" weight="medium" className="text-slate-700">
+                    <Text size="sm" weight="semibold" className="text-slate-800">
                       {d.dayName}
                     </Text>
-                    <Text size="md" variant="muted" weight="regular">
+                    <Text size="xs" variant="muted">
                       {d.dayNumber}
                     </Text>
                   </TableHead>
@@ -160,145 +124,28 @@ export function WeeklyRotaScheduleTable({
             </TableHeader>
 
             <TableBody>
-              {staffList.map((staff) => {
-                const staffRole =
-                  staff.role?.name === "Carer"
-                    ? "Supported Worker"
-                    : staff.role?.name || "Staff";
-                const { propertyName } = resolveStaffLocation(
-                  staff,
-                  schemes,
-                  properties,
-                );
+              <StaffGridOpenSlotsRow
+                days={days}
+                shifts={shifts}
+                onSelectOpenSlot={onSelectOpenSlot}
+              />
 
-                return (
-                  <TableRow
-                    key={staff.id}
-                    className="border-b border-border-secondary/40 hover:bg-white/50"
-                  >
-                    <TableCell className="py-3 px-3.5">
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          <div className="size-9 rounded-full bg-surface-primary-light text-primary flex items-center justify-center font-medium text-md shrink-0">
-                            {staff.fullName.slice(0, 2).toUpperCase()}
-                          </div>
-                          <div className="min-w-0">
-                            <Text size="md" weight="medium" className="text-slate-900 truncate">
-                              {staff.fullName}
-                            </Text>
-                            <Text size="md" variant="muted" className="truncate">
-                              {propertyName
-                                ? `${staffRole} · ${propertyName}`
-                                : staffRole}
-                            </Text>
-                          </div>
-                        </div>
-                        {/* 
-                        <Button
-                          type="button"
-                          onClick={() => onReassignStaff(staff)}
-                          title="Reassign staff work"
-                          aria-label={`Reassign ${staff.fullName}`}
-                          variant="ghost"
-                          size="icon"
-                          className="size-8 rounded-lg text-slate-400 hover:text-primary hover:bg-white shrink-0"
-                        >
-                          <ArrowLeftRight className="size-4" />
-                        </Button> */}
-                      </div>
-                    </TableCell>
-
-                    {days.map((d) => {
-                      const dayShifts = getShiftsForStaffAndDay(staff.id, d.dateStr);
-                      const isPastDate = d.dateStr < todayDateStr;
-                      const isAddDisabled = isPastDate || isLocked;
-
-                      if (dayShifts.length === 0) {
-                        return (
-                          <TableCell key={d.key} className="py-2 px-1.5 text-center">
-                            <button
-                              type="button"
-                              disabled={isAddDisabled}
-                              onClick={() => !isAddDisabled && onAddShiftBlock(staff, d)}
-                              title={
-                                isLocked
-                                  ? "Rota is locked for this week"
-                                  : isPastDate
-                                    ? "Cannot create shifts on past dates"
-                                    : "Click to assign shift"
-                              }
-                              className={cn(
-                                "w-full h-13 rounded-xl flex flex-col items-center justify-center transition-colors",
-                                isAddDisabled
-                                  ? "bg-slate-50/50 text-slate-300 cursor-not-allowed"
-                                  : "bg-white/60 hover:bg-white text-slate-400 hover:text-primary cursor-pointer",
-                              )}
-                            >
-                              <Text as="span" size="md" weight="medium" variant="muted">
-                                &mdash;
-                              </Text>
-                            </button>
-                          </TableCell>
-                        );
-                      }
-
-                      return (
-                        <TableCell key={d.key} className="py-2 px-1.5 text-center align-top">
-                          <div className="flex flex-col gap-1">
-                            {dayShifts.map((shift) => {
-                              const appearance = getCareBlockAppearance(
-                                shift.careType,
-                                getShiftAssignedResidentIds(shift).length,
-                              );
-                              return (
-                                <button
-                                  key={shift.id}
-                                  type="button"
-                                  onClick={() =>
-                                    onSelectShift(
-                                      shift,
-                                      staff.fullName,
-                                      `${d.dayName} ${d.dayNumber}`,
-                                    )
-                                  }
-                                  className={cn(
-                                    "w-full min-h-12 rounded-xl px-2 py-1.5 flex flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer",
-                                    appearance.cellClassName,
-                                  )}
-                                >
-                                  {appearance.isOff ? (
-                                    <Text as="span" size="md" weight="medium" variant="muted">
-                                      Off
-                                    </Text>
-                                  ) : (
-                                    <>
-                                      <div className="flex items-center gap-1 leading-tight">
-                                        {appearance.isSleepIn && (
-                                          <Bed className="size-3.5 text-amber-700 shrink-0" />
-                                        )}
-                                        {appearance.isNight && (
-                                          <Moon className="size-3.5 text-rose-700 shrink-0" />
-                                        )}
-                                        <Text as="span" size="md" weight="medium">
-                                          {shift.durationHours ? `${shift.durationHours}h ` : ""}
-                                          {appearance.shortLabel}
-                                        </Text>
-                                      </div>
-                                      <Text as="span" size="md" variant="muted" className="truncate max-w-[85px]">
-                                        {appearance.subLabel}
-                                      </Text>
-                                    </>
-                                  )}
-                                </button>
-                              );
-                            })}
-                          </div>
-                        </TableCell>
-                      );
-                    })}
-                  </TableRow>
-                );
-              })}
+              {staffList.map((staff) => (
+                <StaffGridRow
+                  key={staff.id}
+                  staff={staff}
+                  days={days}
+                  horizonWeeks={horizonWeeks}
+                  shifts={shifts}
+                  availabilities={availabilities}
+                  schemes={schemes}
+                  properties={properties}
+                  todayDateStr={todayDateStr}
+                  isLocked={isLocked}
+                  onSelectShift={onSelectShift}
+                  onAddShiftBlock={onAddShiftBlock}
+                />
+              ))}
             </TableBody>
           </Table>
         </div>

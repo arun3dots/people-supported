@@ -12,25 +12,14 @@ import {
   Res,
 } from '@nestjs/common';
 import { Response } from 'express';
-import { ShiftsService } from './shifts.service';
-import { AuditService } from '../audit/audit.service';
-import { exportShiftDetailPdf } from './services/shift-pdf.util';
-import {
-  CreateShiftDto,
-  CreateShiftTypeDto,
-  UpdateShiftDto,
-  CreateShiftAssignmentDto,
-} from './dto/shifts.dto';
-import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
-import { AuthenticatedRequest } from '../common/interfaces/request.interface';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
-import { ZodValidationPipe } from '../common/pipes/zod.pipe';
-import { requireBranchId } from '../common/utils/scope.util';
 import {
-  CreateShiftTypeSchema,
   CreateShiftAssignmentSchema,
+  type CreateShiftAssignmentDTO,
   CreateShiftScheduleSchema,
+  type CreateShiftScheduleDTO,
   UpdateShiftScheduleSchema,
+  type UpdateShiftScheduleDTO,
   StartShiftSchema,
   type StartShiftDTO,
   EndShiftSchema,
@@ -38,6 +27,19 @@ import {
   UpdateHandoverNotesSchema,
   type UpdateHandoverNotesDTO,
 } from '@repo/schema';
+import { ShiftsService } from './shifts.service';
+import { AuditService } from '../audit/audit.service';
+import { exportShiftDetailPdf } from './services/shift-pdf.util';
+import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
+import { PermissionsGuard } from '../common/guards/permissions.guard';
+import { Permissions } from '../common/decorators/permissions.decorator';
+import { AuthenticatedRequest } from '../common/interfaces/request.interface';
+import { ZodValidationPipe } from '../common/pipes/zod.pipe';
+import {
+  getTenantId,
+  requireBranchId,
+  resolveBranchId,
+} from '../common/utils/scope.util';
 
 @ApiTags('Shifts')
 @ApiBearerAuth()
@@ -49,151 +51,20 @@ export class ShiftsController {
     private readonly auditService: AuditService,
   ) {}
 
-  // --- Shift Types ---
-
-  @Post('types')
-  @ApiOperation({ summary: 'Create a new shift type template' })
-  createType(
-    @Body(new ZodValidationPipe(CreateShiftTypeSchema))
-    createShiftTypeDto: CreateShiftTypeDto,
-    @Req() req: AuthenticatedRequest,
-  ) {
-    return this.shiftsService.createType(
-      createShiftTypeDto,
-      req.user.tenantId!,
-      requireBranchId(req, createShiftTypeDto.branchId),
-      req.user.userId,
-    );
-  }
-
-  @Patch('types/:id')
-  @ApiOperation({ summary: 'Update a shift type template' })
-  async updateType(
-    @Param('id') id: string,
-    @Body(new ZodValidationPipe(CreateShiftTypeSchema))
-    dto: CreateShiftTypeDto,
-    @Req() req: AuthenticatedRequest,
-  ) {
-    return this.shiftsService.updateType(
-      id,
-      dto,
-      req.user.tenantId!,
-      req.user.userId,
-    );
-  }
-
-  @Get('types')
-  @ApiOperation({ summary: 'Get all shift templates' })
-  async findAllTypes(@Req() req: AuthenticatedRequest) {
-    return this.shiftsService.findAllTypes(req.user.tenantId!);
-  }
-
-  @Delete('types/:id')
-  @ApiOperation({ summary: 'Delete a shift type template' })
-  async deleteType(@Param('id') id: string, @Req() req: AuthenticatedRequest) {
-    return this.shiftsService.deleteType(
-      id,
-      req.user.tenantId!,
-      req.user.userId,
-    );
-  }
-
-  // --- Shifts ---
-
-  @Post()
-  @ApiOperation({ summary: 'Create a new shift' })
-  create(
-    @Body(new ZodValidationPipe(CreateShiftScheduleSchema))
-    createShiftDto: CreateShiftDto,
-    @Req() req: AuthenticatedRequest,
-  ) {
-    return this.shiftsService.create(
-      createShiftDto,
-      req.user.tenantId!,
-      requireBranchId(req, createShiftDto.branchId),
-      req.user.userId,
-    );
-  }
-
-  @Get()
-  @ApiOperation({ summary: 'Find shifts by filters' })
-  async findAll(
-    @Req() req: AuthenticatedRequest,
-    @Query('from') from?: string,
-    @Query('to') to?: string,
-    @Query('wingId') wingId?: string,
-  ) {
-    return this.shiftsService.findAll(
-      req.user.tenantId!,
-      from ? new Date(from) : undefined,
-      to ? new Date(to) : undefined,
-      wingId,
-    );
-  }
-
-  @Patch(':id')
-  @ApiOperation({ summary: 'Update a shift' })
-  async update(
-    @Param('id') id: string,
-    @Body(new ZodValidationPipe(UpdateShiftScheduleSchema))
-    updateShiftDto: UpdateShiftDto,
-    @Req() req: AuthenticatedRequest,
-  ) {
-    return this.shiftsService.update(
-      id,
-      updateShiftDto,
-      req.user.tenantId!,
-      req.user.userId,
-    );
-  }
-
-  @Delete(':id')
-  @ApiOperation({ summary: 'Delete a shift' })
-  async delete(@Param('id') id: string, @Req() req: AuthenticatedRequest) {
-    return this.shiftsService.delete(id, req.user.tenantId!, req.user.userId);
-  }
-
-  // --- Assignments ---
-
-  @Post('assignments')
-  @ApiOperation({ summary: 'Assign staff to a shift' })
-  async assignStaff(
-    @Body(new ZodValidationPipe(CreateShiftAssignmentSchema))
-    createShiftAssignmentDto: CreateShiftAssignmentDto,
-    @Req() req: AuthenticatedRequest,
-  ) {
-    return this.shiftsService.assignStaff(
-      createShiftAssignmentDto,
-      req.user.tenantId!,
-      req.user.userId,
-    );
-  }
-
-  @Delete('assignments/:id')
-  @ApiOperation({ summary: 'Unassign staff from a shift' })
-  async unassignStaff(
-    @Param('id') id: string,
-    @Req() req: AuthenticatedRequest,
-  ) {
-    return this.shiftsService.unassignStaff(
-      id,
-      req.user.tenantId!,
-      req.user.userId,
-    );
-  }
+  // --- Static Self-Service & Manager Read Routes (registered before :id) ---
 
   @Get('my')
-  @ApiOperation({ summary: 'Get assigned shifts for the logged-in staff' })
-  async findMyShifts(
+  @ApiOperation({
+    summary: 'Get published assigned shifts for logged-in staff',
+  })
+  findMyShifts(
     @Req() req: AuthenticatedRequest,
     @Query('from') from?: string,
     @Query('to') to?: string,
   ) {
-    const tenantId = req.user?.tenantId || '';
-    const userId = req.user?.userId || (req.user as any)?.sub || '';
     return this.shiftsService.findMyShifts(
-      tenantId,
-      userId,
+      getTenantId(req),
+      req.user.userId,
       from ? new Date(from) : undefined,
       to ? new Date(to) : undefined,
     );
@@ -201,75 +72,23 @@ export class ShiftsController {
 
   @Get('active')
   @ApiOperation({
-    summary: 'Get current or next upcoming shift for the logged-in staff',
+    summary: 'Get current, next, and lastCompleted shift for logged-in staff',
   })
-  async findActiveShift(@Req() req: AuthenticatedRequest) {
-    const tenantId = req.user?.tenantId || '';
-    const userId = req.user?.userId || (req.user as any)?.sub || '';
-    return this.shiftsService.findActiveOrNextShift(tenantId, userId);
-  }
-
-  @Post(':id/start')
-  @ApiOperation({
-    summary: 'Start shift recording actual start time and log entry',
-  })
-  async startShift(
-    @Param('id') id: string,
-    @Body(new ZodValidationPipe(StartShiftSchema)) body: StartShiftDTO,
-    @Req() req: AuthenticatedRequest,
-  ) {
-    const tenantId = req.user?.tenantId || '';
-    const userId = req.user?.userId || (req.user as any)?.sub || '';
-    return this.shiftsService.startShiftLog(id, tenantId, userId, body?.notes);
-  }
-
-  @Post(':id/end')
-  @ApiOperation({
-    summary: 'End shift recording actual end time and handover notes',
-  })
-  async endShift(
-    @Param('id') id: string,
-    @Body(new ZodValidationPipe(EndShiftSchema)) body: EndShiftDTO,
-    @Req() req: AuthenticatedRequest,
-  ) {
-    const tenantId = req.user?.tenantId || '';
-    const userId = req.user?.userId || (req.user as any)?.sub || '';
-    return this.shiftsService.endShiftLog(
-      id,
-      tenantId,
-      userId,
-      body?.handoverNotes,
-      body?.tasksCompleted,
-      body?.tasksTotal,
-    );
-  }
-
-  @Patch(':id/handover-notes')
-  @ApiOperation({
-    summary: 'Update running handover notes during active shift',
-  })
-  async updateHandoverNotes(
-    @Param('id') id: string,
-    @Body(new ZodValidationPipe(UpdateHandoverNotesSchema))
-    body: UpdateHandoverNotesDTO,
-    @Req() req: AuthenticatedRequest,
-  ) {
-    const tenantId = req.user?.tenantId || '';
-    const userId = req.user?.userId || '';
-    return this.shiftsService.updateHandoverNotes(
-      id,
-      tenantId,
-      userId,
-      body.handoverNotes,
+  findActiveShift(@Req() req: AuthenticatedRequest) {
+    return this.shiftsService.findActiveOrNextShift(
+      getTenantId(req),
+      req.user.userId,
     );
   }
 
   @Get('staff-allocation')
+  @UseGuards(PermissionsGuard)
+  @Permissions('rota.read')
   @ApiOperation({
     summary:
-      'Get staff allocation overview, scheduled workload, and property coverage',
+      'Get branch-scoped staff allocation overview, waking/sleep-in workload, and coverage',
   })
-  async getStaffAllocation(
+  getStaffAllocation(
     @Req() req: AuthenticatedRequest,
     @Query('from') from?: string,
     @Query('to') to?: string,
@@ -277,7 +96,7 @@ export class ShiftsController {
     @Query('branchId') branchId?: string,
   ) {
     return this.shiftsService.getStaffAllocation(
-      req.user.tenantId!,
+      getTenantId(req),
       requireBranchId(req, branchId),
       from ? new Date(from) : undefined,
       to ? new Date(to) : undefined,
@@ -285,27 +104,183 @@ export class ShiftsController {
     );
   }
 
+  // --- Legacy Assignments Compatibility ---
+
+  @Post('assignments')
+  @UseGuards(PermissionsGuard)
+  @Permissions('rota.write')
+  @ApiOperation({
+    summary: 'Assign staff to a shift (synced with ShiftRoleSlot)',
+  })
+  assignStaff(
+    @Body(new ZodValidationPipe(CreateShiftAssignmentSchema))
+    dto: CreateShiftAssignmentDTO,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    return this.shiftsService.assignStaff(dto, getTenantId(req), req.user);
+  }
+
+  @Delete('assignments/:id')
+  @UseGuards(PermissionsGuard)
+  @Permissions('rota.write')
+  @ApiOperation({
+    summary: 'Unassign staff from a shift (soft-delete & reopen slot)',
+  })
+  unassignStaff(@Param('id') id: string, @Req() req: AuthenticatedRequest) {
+    return this.shiftsService.unassignStaff(
+      id,
+      getTenantId(req),
+      req.user.userId,
+    );
+  }
+
+  // --- Core Shift CRUD ---
+
+  @Post()
+  @UseGuards(PermissionsGuard)
+  @Permissions('rota.write')
+  @ApiOperation({
+    summary: 'Create a new shift (single, multi-slot, or repeating)',
+  })
+  create(
+    @Body(new ZodValidationPipe(CreateShiftScheduleSchema))
+    dto: CreateShiftScheduleDTO,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    return this.shiftsService.create(
+      dto,
+      getTenantId(req),
+      requireBranchId(req, dto.branchId),
+      req.user,
+    );
+  }
+
+  @Get()
+  @UseGuards(PermissionsGuard)
+  @Permissions('rota.read')
+  @ApiOperation({
+    summary: 'Find shifts overlapping [from, to] scoped to branch',
+  })
+  findAll(
+    @Req() req: AuthenticatedRequest,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+    @Query('wingId') wingId?: string,
+    @Query('branchId') branchId?: string,
+    @Query('schemeId') schemeId?: string,
+  ) {
+    return this.shiftsService.findAll(
+      getTenantId(req),
+      from ? new Date(from) : undefined,
+      to ? new Date(to) : undefined,
+      wingId,
+      requireBranchId(req, branchId),
+      schemeId,
+    );
+  }
+
+  @Patch(':id')
+  @UseGuards(PermissionsGuard)
+  @Permissions('rota.write')
+  @ApiOperation({ summary: 'Update a shift' })
+  update(
+    @Param('id') id: string,
+    @Body(new ZodValidationPipe(UpdateShiftScheduleSchema))
+    dto: UpdateShiftScheduleDTO,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    return this.shiftsService.update(
+      id,
+      dto,
+      getTenantId(req),
+      req.user,
+      resolveBranchId(req, dto.branchId),
+    );
+  }
+
+  @Delete(':id')
+  @UseGuards(PermissionsGuard)
+  @Permissions('rota.delete')
+  @ApiOperation({
+    summary: 'Soft-delete a shift cascading to slots and assignments',
+  })
+  delete(@Param('id') id: string, @Req() req: AuthenticatedRequest) {
+    return this.shiftsService.delete(
+      id,
+      getTenantId(req),
+      req.user.userId,
+      resolveBranchId(req),
+    );
+  }
+
+  // --- Mobile-v1 Compatible Shift Execution & Details ---
+
+  @Post(':id/start')
+  @ApiOperation({ summary: 'Clock in to an assigned published shift' })
+  startShift(
+    @Param('id') id: string,
+    @Body(new ZodValidationPipe(StartShiftSchema)) body: StartShiftDTO,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    return this.shiftsService.startShiftLog(
+      id,
+      getTenantId(req),
+      req.user.userId,
+      body,
+    );
+  }
+
+  @Post(':id/end')
+  @ApiOperation({ summary: 'Clock out of an active shift and record handover' })
+  endShift(
+    @Param('id') id: string,
+    @Body(new ZodValidationPipe(EndShiftSchema)) body: EndShiftDTO,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    return this.shiftsService.endShiftLog(
+      id,
+      getTenantId(req),
+      req.user.userId,
+      body,
+    );
+  }
+
+  @Patch(':id/handover-notes')
+  @ApiOperation({
+    summary: 'Update running handover notes during active shift',
+  })
+  updateHandoverNotes(
+    @Param('id') id: string,
+    @Body(new ZodValidationPipe(UpdateHandoverNotesSchema))
+    body: UpdateHandoverNotesDTO,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    return this.shiftsService.updateHandoverNotes(
+      id,
+      getTenantId(req),
+      req.user.userId,
+      body.handoverNotes,
+    );
+  }
+
   @Get(':id/details')
   @ApiOperation({
     summary: 'Get comprehensive shift details for mobile drawer',
   })
-  async getShiftDetails(
-    @Param('id') id: string,
-    @Req() req: AuthenticatedRequest,
-  ) {
-    const tenantId = req.user?.tenantId || '';
-    const userId = req.user?.userId || (req.user as any)?.sub || '';
-    return this.shiftsService.getShiftDetails(id, tenantId, userId);
+  getShiftDetails(@Param('id') id: string, @Req() req: AuthenticatedRequest) {
+    return this.shiftsService.getShiftDetails(
+      id,
+      getTenantId(req),
+      req.user.userId,
+    );
   }
 
   @Get(':id/logs')
+  @UseGuards(PermissionsGuard)
+  @Permissions('rota.read')
   @ApiOperation({ summary: 'Get shift activity logs for a specific shift' })
-  async getShiftLogs(
-    @Param('id') id: string,
-    @Req() req: AuthenticatedRequest,
-  ) {
-    const tenantId = req.user?.tenantId || '';
-    return this.shiftsService.getShiftLogs(id, tenantId);
+  getShiftLogs(@Param('id') id: string, @Req() req: AuthenticatedRequest) {
+    return this.shiftsService.getShiftLogs(id, getTenantId(req));
   }
 
   @Get(':id/pdf')
@@ -317,9 +292,9 @@ export class ShiftsController {
   ) {
     await exportShiftDetailPdf(
       id,
-      req.user?.tenantId || '',
-      req.user?.userId || '',
-      req.user?.fullName || req.user?.email || 'Authorized User',
+      getTenantId(req),
+      req.user.userId,
+      req.user.fullName || req.user.email || 'Authorized User',
       this.auditService,
       res,
     );

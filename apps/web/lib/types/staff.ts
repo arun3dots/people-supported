@@ -13,6 +13,8 @@ export type StaffMember = {
   };
   isActive: boolean;
   isOnLeave?: boolean;
+  authMode?: "Cognito" | "Legacy";
+  emailVerified?: boolean;
   phoneNumber?: string;
   dob?: string;
   niNumber?: string;
@@ -23,6 +25,14 @@ export type StaffMember = {
   startDate?: string;
   contractType?: string | null;
   contractedHoursPerWeek?: number | null;
+  nmcPin?: string | null;
+  nmcPinExpiry?: string | null;
+  nmcRevalidationDate?: string | null;
+  wtrOptOut?: boolean;
+  wtrOptOutSignedAt?: string | null;
+  isBankStaff?: boolean;
+  defaultOperationalRole?: string | null;
+  isDriver?: boolean;
   schemeId?: string | null;
   propertyId?: string | null;
   scheme?: { id: string; name: string } | null;
@@ -72,6 +82,7 @@ export type StaffMember = {
   rightToWork?: {
     documentType: string;
     expiryDate?: string;
+    maxHoursPerWeek?: number | null;
     status: "Valid" | "Expiring Soon" | "Expired";
   };
 };

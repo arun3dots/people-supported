@@ -1,14 +1,19 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import { prisma } from '@repo/db';
 import { DashboardSummaryDTO } from '@repo/schema';
 import { getUkDayBoundaries } from '../common/utils/time.util';
+import { RotaReadFacade } from '../rota-read/rota-read.facade';
 import { findAssignedIncidentTasks } from './dashboard-incident-tasks.util';
 
 @Injectable()
 export class DashboardService {
+  constructor(
+    @Optional()
+    private readonly rotaRead: RotaReadFacade = new RotaReadFacade(),
+  ) {}
+
   async getDashboardSummary(tenantId: string): Promise<DashboardSummaryDTO> {
     const now = new Date();
-    const { start: todayStart, end: todayEnd } = getUkDayBoundaries(now);
 
     // 1. Total residents (matching Resident Directory) & active residents
     const totalResidents = await prisma.resident.count({
@@ -18,42 +23,16 @@ export class DashboardService {
       where: { tenantId, status: 'Active', deletedAt: null },
     });
 
-    // 2. Active staff & staff on duty today (accounting for approved leave)
-    const activeLeaveRequests = await prisma.shiftRequest.findMany({
-      where: {
-        tenantId,
-        type: 'Leave',
-        status: 'Approved',
-        startTime: { lte: todayEnd },
-        endTime: { gte: todayStart },
-      },
-      select: { userId: true },
-    });
-    const onLeaveUserIds = new Set(activeLeaveRequests.map((r) => r.userId));
-    const staffOnLeave = onLeaveUserIds.size;
-
-    const totalActiveUsers = await prisma.user.count({
-      where: { tenantId, isActive: true, deletedAt: null },
-    });
+    // 2. Active staff & staff on duty today (via RotaReadFacade unified LeaveRequest & published shifts)
+    const [staffingSummary, totalActiveUsers] = await Promise.all([
+      this.rotaRead.getDailyStaffingSummary(tenantId, now),
+      prisma.user.count({
+        where: { tenantId, isActive: true, deletedAt: null },
+      }),
+    ]);
+    const staffOnLeave = staffingSummary.staffOnLeaveCount;
     const activeStaff = Math.max(0, totalActiveUsers - staffOnLeave);
-
-    const staffOnDutyCount = await prisma.shiftAssignment.count({
-      where: {
-        shift: {
-          tenantId,
-          startTime: { lte: todayEnd },
-          endTime: { gte: todayStart },
-          deletedAt: null,
-        },
-        user: {
-          isActive: true,
-          deletedAt: null,
-          id: { notIn: Array.from(onLeaveUserIds) },
-        },
-        deletedAt: null,
-      },
-    });
-    const staffOnDuty = staffOnDutyCount;
+    const staffOnDuty = staffingSummary.staffOnDutyCount;
 
     // 3. Occupancy rate & Beds
     const totalBeds = await prisma.bed.count({
@@ -214,57 +193,18 @@ export class DashboardService {
       select: { id: true },
     });
 
-    // 2. Active shift assignments for this carer on today's date
-    const activeShifts = await prisma.shiftAssignment.findMany({
-      where: {
-        userId: carerId,
-        shift: {
-          tenantId,
-          startTime: { lte: todayEnd },
-          endTime: { gte: todayStart },
-        },
-      },
-      include: {
-        shift: { select: { wingId: true, branchId: true } },
-      },
-    });
-
-    const shiftResidentIds = activeShifts.flatMap(
-      (s) => s.assignedResidentIds || [],
-    );
-    const roomIds = activeShifts.flatMap((s) => s.assignedRoomIds || []);
-    const wingIds = activeShifts
-      .map((s) => s.shift?.wingId)
-      .filter(Boolean) as string[];
-    const branchIds = activeShifts
-      .map((s) => s.shift?.branchId)
-      .filter(Boolean);
-
-    // 3. Get residents in those assigned rooms, wings, or branches.
-    // Resident.branchId is a direct column, so this needs no join.
-    const residentsInScope = await prisma.resident.findMany({
-      where: {
+    // 2. Active shift-assigned residents (explicit, room, or wing — never whole-branch leak)
+    const shiftResidentIds =
+      await this.rotaRead.getAssignedResidentIdsForUserInWindow(
         tenantId,
-        status: 'Active',
-        deletedAt: null,
-        OR: [
-          ...(roomIds.length > 0 ? [{ bed: { roomId: { in: roomIds } } }] : []),
-          ...(wingIds.length > 0
-            ? [{ bed: { room: { wingId: { in: wingIds } } } }]
-            : []),
-          ...(branchIds.length > 0 ? [{ branchId: { in: branchIds } }] : []),
-        ],
-      },
-      select: { id: true },
-    });
+        carerId,
+        todayStart,
+        todayEnd,
+      );
 
     // Combine all resident IDs
     const residentIds = Array.from(
-      new Set([
-        ...directResidents.map((r) => r.id),
-        ...shiftResidentIds,
-        ...residentsInScope.map((r) => r.id),
-      ]),
+      new Set([...directResidents.map((r) => r.id), ...shiftResidentIds]),
     );
 
     // 4. Fetch Daily Tasks (for assigned residents or directly assigned to carer)

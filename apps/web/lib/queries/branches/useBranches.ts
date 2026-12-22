@@ -1,7 +1,13 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { GET_BRANCHES, SWITCH_BRANCH } from "@repo/endpoints";
+import {
+  GET_BRANCHES,
+  GET_ROTA_POLICY,
+  SWITCH_BRANCH,
+  UPDATE_BRANCH,
+} from "@repo/endpoints";
+import type { UpdateBranchDTO } from "@repo/schema";
 import { makeAPICall } from "../../api";
 import { useAuth } from "../../context/AuthContext";
 
@@ -12,6 +18,15 @@ export interface Branch {
   status: string;
   city?: string | null;
   postcode?: string | null;
+  careSetting?:
+    | "SupportedLiving"
+    | "ResidentialCare"
+    | "NursingCare"
+    | "DualRegistered"
+    | null;
+  latitude?: number | null;
+  longitude?: number | null;
+  geofenceRadiusMeters?: number | null;
 }
 
 export const branchKeys = {
@@ -26,6 +41,23 @@ export function useBranchesQuery(options?: { enabled?: boolean }) {
     queryFn: () => makeAPICall<Branch[]>(GET_BRANCHES),
     staleTime: 5 * 60 * 1000,
     enabled: options?.enabled,
+  });
+}
+
+export function useUpdateBranchMutation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, data }: { id: string; data: UpdateBranchDTO }) =>
+      makeAPICall<Branch>(
+        UPDATE_BRANCH,
+        data as unknown as Record<string, unknown>,
+        {},
+        { id },
+      ),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: branchKeys.all });
+      queryClient.invalidateQueries({ queryKey: [GET_ROTA_POLICY] });
+    },
   });
 }
 

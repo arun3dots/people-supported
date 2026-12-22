@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from "react";
 import { useForm } from "react-hook-form";
+import type { CreateRoleDTO } from "@repo/schema";
 import {
   Dialog,
   DialogContent,
@@ -10,52 +11,50 @@ import {
   DialogFooter,
   Button,
 } from "@repo/ui/components/ui";
-import { ArrowRight, ArrowLeft, Check } from "lucide-react";
+import { ArrowRight, ArrowLeft } from "lucide-react";
 import { cn } from "@repo/ui/lib/utils";
 import { RoleMember } from "../../../../../../lib/types/role";
-
 import { AddRoleStep1 } from "./roleWizard/AddRoleStep1";
-import { AddRoleStep2, ALL_GRANULAR_ACTION_IDS, MODULE_CONFIG } from "./roleWizard/AddRoleStep2";
+import { AddRoleStep2 } from "./roleWizard/AddRoleStep2";
 import { AddRoleStep3 } from "./roleWizard/AddRoleStep3";
 import { AddRoleStep4 } from "./roleWizard/AddRoleStep4";
 import { AddRoleSuccess } from "./roleWizard/AddRoleSuccess";
+import {
+  buildDefaultRoleFormValues,
+  buildRoleSubmitPayload,
+  type RoleDialogFormValues,
+} from "./roleWizard/role-permissions.util";
+
+type WizardStep = 1 | 2 | 3 | 4;
 
 interface RoleDialogProps {
   isOpen: boolean;
   onOpenChange: (open: boolean) => void;
-  onSubmit: (values: any) => Promise<unknown> | void;
+  onSubmit: (values: CreateRoleDTO) => Promise<unknown> | void;
   initialData?: RoleMember | null;
   title?: string;
   isLoading?: boolean;
 }
+
+const STEPS_LIST: ReadonlyArray<{ num: WizardStep; label: string }> = [
+  { num: 1, label: "Basic Info" },
+  { num: 2, label: "Permissions" },
+  { num: 3, label: "Module Access" },
+  { num: 4, label: "Review" },
+];
 
 export function RoleDialog({
   isOpen,
   onOpenChange,
   onSubmit,
   initialData,
-  title = "Add New Role",
   isLoading,
 }: RoleDialogProps) {
-  const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
+  const [step, setStep] = useState<WizardStep>(1);
   const [isSuccess, setIsSuccess] = useState(false);
 
-  const form = useForm({
-    defaultValues: {
-      name: "",
-      accessType: "Custom Access",
-      description: "",
-      moduleLevels: {
-        residents: "Custom Access",
-        staff: "Custom Access",
-        rota: "Custom Access",
-        facilities: "Full Access",
-        resources: "Full Access",
-        reports: "Full Access",
-        settings: "Full Access",
-      },
-      granularPermissions: Object.fromEntries(MODULE_CONFIG.map((m) => [m.id, [...ALL_GRANULAR_ACTION_IDS]])),
-    },
+  const form = useForm<RoleDialogFormValues>({
+    defaultValues: buildDefaultRoleFormValues(null),
   });
 
   const { handleSubmit, reset, watch } = form;
@@ -65,39 +64,7 @@ export function RoleDialog({
     if (isOpen) {
       setIsSuccess(false);
       setStep(1);
-      if (initialData) {
-        reset({
-          name: initialData.name || "",
-          accessType: "Custom Access",
-          description: "",
-          moduleLevels: {
-            residents: "Custom Access",
-            staff: "Custom Access",
-            rota: "Custom Access",
-            facilities: "Full Access",
-            resources: "Full Access",
-            reports: "Full Access",
-            settings: "Full Access",
-          },
-          granularPermissions: Object.fromEntries(MODULE_CONFIG.map((m) => [m.id, [...ALL_GRANULAR_ACTION_IDS]])),
-        });
-      } else {
-        reset({
-          name: "",
-          accessType: "Custom Access",
-          description: "",
-          moduleLevels: {
-            residents: "Custom Access",
-            staff: "Custom Access",
-            rota: "Custom Access",
-            facilities: "Full Access",
-            resources: "Full Access",
-            reports: "Full Access",
-            settings: "Full Access",
-          },
-          granularPermissions: Object.fromEntries(MODULE_CONFIG.map((m) => [m.id, [...ALL_GRANULAR_ACTION_IDS]])),
-        });
-      }
+      reset(buildDefaultRoleFormValues(initialData));
     }
   }, [initialData, isOpen, reset]);
 
@@ -106,6 +73,7 @@ export function RoleDialog({
     setStep(1);
     onOpenChange(false);
   };
+
   const handleNext = (e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
@@ -134,19 +102,20 @@ export function RoleDialog({
         });
         return;
       }
-      if (rotaActions.length > 0 && !rotaActions.includes("view")) {
+      if (rotaActions.length > 0 && !rotaActions.includes("read")) {
         form.setError("root.permissions", {
           type: "validate",
-          message: "View permission is required for any selected Rota permission.",
+          message: "View Rotas & Schedules permission is required for any selected Rota permission.",
         });
         return;
       }
       form.clearErrors("root.permissions");
     }
 
-    setStep((prev) => (prev < 4 ? ((prev + 1) as 1 | 2 | 3 | 4) : prev));
+    setStep((prev) => (prev < 4 ? ((prev + 1) as WizardStep) : prev));
   };
-  const handleFinalSubmit = async (data: any) => {
+
+  const handleFinalSubmit = async (data: RoleDialogFormValues) => {
     if (step !== 4) return;
     const roleName = String(data.name ?? "").trim();
     if (!roleName) {
@@ -158,73 +127,23 @@ export function RoleDialog({
       return;
     }
     const rotaActions = data.granularPermissions?.rota ?? [];
-    if (rotaActions.length > 0 && !rotaActions.includes("view")) {
+    if (rotaActions.length > 0 && !rotaActions.includes("read")) {
       form.setError("root.permissions", {
         type: "validate",
-        message: "View permission is required for any selected Rota permission.",
+        message: "View Rotas & Schedules permission is required for any selected Rota permission.",
       });
       setStep(3);
       return;
     }
-    const levels = data.moduleLevels || {};
 
-    const computedPermissions = {
-      dashboard: {
-        read: levels.reports !== "No Access",
-        write: levels.reports === "Full Access",
-        delete: levels.reports === "Full Access",
-      },
-      residents: {
-        read: levels.residents !== "No Access",
-        write: levels.residents === "Full Access" || levels.residents === "Custom Access",
-        delete: levels.residents === "Full Access",
-      },
-      staff: {
-        read: levels.staff !== "No Access",
-        write: levels.staff === "Full Access" || levels.staff === "Custom Access",
-        delete: levels.staff === "Full Access",
-      },
-      facilities: {
-        read: levels.facilities !== "No Access",
-        write: levels.facilities === "Full Access" || levels.facilities === "Custom Access",
-        delete: levels.facilities === "Full Access",
-      },
-      payments: {
-        read: levels.resources !== "No Access",
-        write: levels.resources === "Full Access",
-        delete: levels.resources === "Full Access",
-      },
-      settings: {
-        read: levels.settings !== "No Access",
-        write: levels.settings === "Full Access",
-        delete: levels.settings === "Full Access",
-      },
-      riskAssessments: {
-        read: levels.residents !== "No Access",
-        write: levels.residents !== "No Access",
-        delete: levels.residents === "Full Access",
-        approve: levels.residents === "Full Access",
-        manageTemplates: levels.settings === "Full Access",
-      },
-    };
-
+    const payload = buildRoleSubmitPayload(roleName, data);
     try {
-      await onSubmit({
-        name: roleName,
-        permissions: computedPermissions,
-      });
+      await onSubmit(payload);
       setIsSuccess(true);
     } catch {
       // API error toast is displayed; keep modal on current review step
     }
   };
-
-  const stepsList = [
-    { num: 1, label: "Basic Info" },
-    { num: 2, label: "Permissions" },
-    { num: 3, label: "Module Access" },
-    { num: 4, label: "Review" },
-  ];
 
   return (
     <Dialog open={isOpen} onOpenChange={handleClose}>
@@ -232,21 +151,18 @@ export function RoleDialog({
         {!isSuccess ? (
           <>
             <DialogHeader className="pb-1">
-              <DialogTitle className="text-[20px] font-semibold text-[#141F1E] text-left">
+              <DialogTitle className="text-xl font-semibold text-slate-900 text-left">
                 {initialData ? `Edit Role: ${initialData.name}` : "Add New Role"}
               </DialogTitle>
-              <p className="text-md text-[#5D5D5D] text-left">
+              <p className="text-sm text-slate-600 text-left">
                 Define the role details and module access permissions.
               </p>
             </DialogHeader>
 
-            {/* Stepper Header */}
             <div className="py-3 mb-2">
               <div className="flex items-center justify-between relative px-6">
-                {/* Horizontal Connector Line */}
-                <div className="absolute top-[16px] left-[55px] right-[55px] h-[1px] bg-[#E5E7EB] -z-0" />
-
-                {stepsList.map((s) => {
+                <div className="absolute top-4 left-14 right-14 h-px bg-slate-200 -z-0" />
+                {STEPS_LIST.map((s) => {
                   const isActive = step === s.num;
                   const isDone = step > s.num;
                   return (
@@ -266,26 +182,26 @@ export function RoleDialog({
                           setStep(1);
                           return;
                         }
-                        setStep(s.num as 1 | 2 | 3 | 4);
+                        setStep(s.num);
                       }}
                       className="flex flex-col items-center gap-2 z-10 cursor-pointer group"
                     >
                       <div
                         className={cn(
-                          "size-[32px] rounded-full flex items-center justify-center text-md font-semibold transition-all",
+                          "size-8 rounded-full flex items-center justify-center text-sm font-semibold transition-all",
                           isDone
-                            ? "bg-[#4A706A] text-white"
+                            ? "bg-emerald-700 text-white"
                             : isActive
-                            ? "bg-[#4A706A] text-white ring-4 ring-[#4A706A]/15"
-                            : "bg-[#F3F4F6] text-[#9CA3AF]"
+                              ? "bg-emerald-700 text-white ring-4 ring-emerald-700/15"
+                              : "bg-slate-100 text-slate-400",
                         )}
                       >
                         {s.num}
                       </div>
                       <span
                         className={cn(
-                          "text-md font-semibold transition-colors",
-                          isActive || isDone ? "text-[#141F1E]" : "text-[#A0AEC0]"
+                          "text-sm font-semibold transition-colors",
+                          isActive || isDone ? "text-slate-900" : "text-slate-400",
                         )}
                       >
                         {s.label}
@@ -296,15 +212,16 @@ export function RoleDialog({
               </div>
             </div>
 
-            <form noValidate
-               onSubmit={(e) => {
-                   e.preventDefault();
-                   if (step === 4) {
-                     handleSubmit(handleFinalSubmit)(e);
-                   }
-                 }}
-                 className="space-y-6"
-               >
+            <form
+              noValidate
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (step === 4) {
+                  void handleSubmit(handleFinalSubmit)(e);
+                }
+              }}
+              className="space-y-6"
+            >
               {step === 1 && <AddRoleStep1 form={form} />}
               {step === 2 && <AddRoleStep2 form={form} />}
               {step === 3 && <AddRoleStep3 form={form} />}
@@ -315,14 +232,16 @@ export function RoleDialog({
                 />
               )}
 
-              {/* Footer Controls */}
               <DialogFooter className="flex flex-row items-center justify-between gap-3 pt-2">
                 {step > 1 ? (
                   <Button
                     type="button"
                     variant="outline"
-                    onClick={() => setStep((s) => (s - 1) as any)}
-                    className="rounded-xl h-[44px] px-6 border-[#BCD3CD] text-[14px] font-medium text-[#141F1E] hover:bg-black/5"
+                    size="lg"
+                    onClick={() =>
+                      setStep((s) => (s > 1 ? ((s - 1) as WizardStep) : 1))
+                    }
+                    className="rounded-xl px-6"
                   >
                     <ArrowLeft className="size-4 mr-2" /> Back
                   </Button>
@@ -330,8 +249,9 @@ export function RoleDialog({
                   <Button
                     type="button"
                     variant="outline"
+                    size="lg"
                     onClick={handleClose}
-                    className="rounded-xl h-[44px] px-6 border-[#BCD3CD] text-[14px] font-medium text-[#141F1E] hover:bg-black/5"
+                    className="rounded-xl px-6"
                   >
                     Cancel
                   </Button>
@@ -340,16 +260,18 @@ export function RoleDialog({
                 {step < 4 ? (
                   <Button
                     type="button"
+                    size="lg"
                     onClick={handleNext}
-                    className="rounded-xl h-[44px] px-7 bg-[#4A706A] hover:bg-[#3d5d58] text-white text-[14px] font-medium shadow-none ml-auto"
+                    className="rounded-xl px-7 ml-auto"
                   >
                     Next <ArrowRight className="size-4 ml-2" />
                   </Button>
                 ) : (
                   <Button
                     type="submit"
+                    size="lg"
                     disabled={isLoading}
-                    className="rounded-xl h-[44px] px-8 bg-[#4A706A] hover:bg-[#3d5d58] text-white text-[14px] font-medium shadow-none ml-auto"
+                    className="rounded-xl px-8 ml-auto"
                   >
                     {isLoading ? "Saving..." : "Confirm"}{" "}
                     <ArrowRight className="size-4 ml-2" />
@@ -359,10 +281,7 @@ export function RoleDialog({
             </form>
           </>
         ) : (
-          <AddRoleSuccess
-            roleName={formData.name}
-            onClose={handleClose}
-          />
+          <AddRoleSuccess roleName={formData.name} onClose={handleClose} />
         )}
       </DialogContent>
     </Dialog>

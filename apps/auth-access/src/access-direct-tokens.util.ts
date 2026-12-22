@@ -22,6 +22,8 @@ const directIdClaimsSchema = baseClaims.extend({
   token_use: z.literal("id"),
   auth_time: z.number().int().positive(),
   "cognito:username": z.string().min(1).max(256).optional(),
+  email: z.string().email().optional(),
+  email_verified: z.boolean().optional(),
   amr: z.array(z.string()).optional(),
   acr: z.string().optional(),
 });
@@ -123,5 +125,9 @@ export async function verifyDirectTokens(
       settings.encryptionKey,
     ),
     mfaVerified: assurance.mfaVerified,
+    ...(id.email ? { email: id.email.trim().toLowerCase() } : {}),
+    ...(id.email_verified !== undefined
+      ? { emailVerified: id.email_verified }
+      : {}),
   };
 }

@@ -39,7 +39,6 @@ export async function middleware(req: NextRequest) {
   if (isPublicWebRoute(pathname)) {
     const isAuthEntry =
       pathname === "/login" ||
-      pathname === "/login/mfa" ||
       pathname === "/signup" ||
       pathname === "/get-started";
     const keepOnLoginPage =
@@ -78,36 +77,34 @@ export async function middleware(req: NextRequest) {
   }
 
   const live = await verifyLiveSession(verified.token);
-  if (!live.ok) {
-    if (live.code === "MFA_REQUIRED") {
-      return NextResponse.redirect(new URL("/login/mfa", req.url));
-    }
-    if (live.code === "MFA_SETUP_REQUIRED") {
-      return NextResponse.redirect(new URL("/login/mfa?setup=1", req.url));
-    }
-    return loginRedirect(req, "session_expired", true);
-  }
-
-  if (live.user.mfaSetupRequired === true) {
-    return NextResponse.redirect(new URL("/login/mfa?setup=1", req.url));
-  }
   if (
+    !live.ok ||
     live.user.mfaVerified !== true ||
     verified.payload.mfaVerified !== true
   ) {
-    return NextResponse.redirect(new URL("/login/mfa", req.url));
+    return loginRedirect(req, "session_expired", true);
   }
 
   const role = live.user.roleName?.toUpperCase();
+  const isCustomRole = ![
+    "ADMIN",
+    "SUPERADMIN",
+    "MANAGER",
+    "CARER",
+    "NURSE",
+    "RESIDENT",
+  ].includes(role);
   const isCustomDashboardRole =
-    ![
-      "ADMIN",
-      "SUPERADMIN",
-      "MANAGER",
-      "CARER",
-      "NURSE",
-      "RESIDENT",
-    ].includes(role) && live.user.permissions?.dashboard?.read === true;
+    isCustomRole && live.user.permissions?.dashboard?.read === true;
+  const isCustomRotaRoute =
+    pathname === "/admin/staff/rota" ||
+    pathname.startsWith("/admin/staff/rota/") ||
+    pathname === "/admin/staff/requests" ||
+    pathname.startsWith("/admin/staff/requests/");
+  const hasCustomRotaAccess =
+    isCustomRole &&
+    isCustomRotaRoute &&
+    live.user.permissions?.rota?.read === true;
 
   if (pathname === "/dashboard") {
     if (role === "CARER")
@@ -116,6 +113,13 @@ export async function middleware(req: NextRequest) {
       return NextResponse.redirect(new URL("/nurse/dashboard", req.url));
     if (role === "RESIDENT")
       return NextResponse.redirect(new URL("/resident/dashboard", req.url));
+    if (
+      isCustomRole &&
+      !isCustomDashboardRole &&
+      live.user.permissions?.rota?.read === true
+    ) {
+      return NextResponse.redirect(new URL("/admin/staff/rota", req.url));
+    }
     return NextResponse.redirect(new URL("/admin/dashboard", req.url));
   }
 
@@ -127,7 +131,8 @@ export async function middleware(req: NextRequest) {
     pathname.startsWith("/admin") &&
     role !== "ADMIN" &&
     role !== "SUPERADMIN" &&
-    role !== "MANAGER"
+    role !== "MANAGER" &&
+    !hasCustomRotaAccess
   ) {
     return NextResponse.redirect(new URL("/dashboard", req.url));
   }

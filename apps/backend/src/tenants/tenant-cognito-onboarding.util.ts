@@ -4,41 +4,12 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { prisma, type PrismaTransactionClient } from '@repo/db';
-import {
-  supportedLivingAccessCatalog,
-  type AccessRoleCreate,
-} from '@repo/schema';
 import { randomUUID } from 'node:crypto';
 import type { AccessClient } from '../auth-access/integration/access-client';
 import type { CognitoConfig } from '../auth/cognito/cognito-config';
+import { DEFAULT_SUPPORTED_LIVING_TENANT_ROLES } from './tenant-default-roles';
 
-export const DEFAULT_SUPPORTED_LIVING_TENANT_ROLES: AccessRoleCreate[] = [
-  {
-    key: 'admin',
-    name: 'Admin',
-    permissions: [...supportedLivingAccessCatalog],
-  },
-  {
-    key: 'manager',
-    name: 'Manager',
-    permissions: [
-      'riskAssessments.read',
-      'riskAssessments.write',
-      'riskAssessments.delete',
-      'riskAssessments.approve',
-    ],
-  },
-  {
-    key: 'nurse',
-    name: 'Nurse',
-    permissions: ['riskAssessments.read', 'riskAssessments.write'],
-  },
-  {
-    key: 'carer',
-    name: 'Carer',
-    permissions: ['riskAssessments.read', 'riskAssessments.write'],
-  },
-];
+export { DEFAULT_SUPPORTED_LIVING_TENANT_ROLES } from './tenant-default-roles';
 
 export interface TenantCognitoProvisionResult {
   provisioned: boolean;

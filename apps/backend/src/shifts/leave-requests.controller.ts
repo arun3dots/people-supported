@@ -5,59 +5,74 @@ import {
   Patch,
   Body,
   Param,
+  Query,
   UseGuards,
   Req,
 } from '@nestjs/common';
-import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
-import { RolesGuard } from '../common/guards/roles.guard';
-import { Roles } from '../common/decorators/roles.decorator';
-import { ZodValidationPipe } from '../common/pipes/zod.pipe';
+import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import {
-  CreateLeaveRequestSchema,
-  CreateLeaveRequestDTO,
-  UpdateLeaveRequestStatusSchema,
-  UpdateLeaveRequestStatusDTO,
+  CreateUnifiedLeaveRequestSchema,
+  type CreateUnifiedLeaveRequestDTO,
+  UpdateUnifiedLeaveStatusSchema,
+  type UpdateUnifiedLeaveStatusDTO,
 } from '@repo/schema';
+import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
+import { ZodValidationPipe } from '../common/pipes/zod.pipe';
+import { AuthenticatedRequest } from '../common/interfaces/request.interface';
+import { getTenantId, resolveBranchId } from '../common/utils/scope.util';
 import { LeaveRequestService } from './services/leave-request.service';
 
+@ApiTags('Leave Requests')
+@ApiBearerAuth()
 @Controller('leave-requests')
-@UseGuards(JwtAuthGuard, RolesGuard)
+@UseGuards(JwtAuthGuard)
 export class LeaveRequestsController {
   constructor(private readonly leaveService: LeaveRequestService) {}
 
   @Get()
-  @Roles('SuperAdmin', 'Admin', 'Manager', 'Nurse', 'Carer')
-  async getAll(@Req() req: any) {
-    return this.leaveService.getAll(req.user.tenantId);
+  @ApiOperation({
+    summary:
+      'List unified leave requests (staff see own; rota managers see branch scope)',
+  })
+  getAll(
+    @Req() req: AuthenticatedRequest,
+    @Query('branchId') branchId?: string,
+    @Query('status') status?: string,
+    @Query('staffId') staffId?: string,
+  ) {
+    return this.leaveService.getAll(getTenantId(req), req.user, {
+      branchId: resolveBranchId(req, branchId),
+      status,
+      staffId,
+    });
   }
 
   @Post()
-  @Roles('SuperAdmin', 'Admin', 'Manager', 'Nurse', 'Carer')
-  async create(
-    @Req() req: any,
-    @Body(new ZodValidationPipe(CreateLeaveRequestSchema))
-    dto: CreateLeaveRequestDTO,
+  @ApiOperation({ summary: 'Submit a unified leave request' })
+  create(
+    @Req() req: AuthenticatedRequest,
+    @Body(new ZodValidationPipe(CreateUnifiedLeaveRequestSchema))
+    dto: CreateUnifiedLeaveRequestDTO,
   ) {
     return this.leaveService.create(
-      req.user.tenantId,
-      req.user.sub || req.user.userId,
+      getTenantId(req),
+      req.user,
       dto,
+      resolveBranchId(req, dto.branchId ?? undefined),
     );
   }
 
   @Patch(':id/status')
-  @Roles('SuperAdmin', 'Admin', 'Manager')
-  async updateStatus(
-    @Req() req: any,
+  @ApiOperation({
+    summary:
+      'Approve/decline leave (rota.manageRequests) or cancel own pending request',
+  })
+  updateStatus(
+    @Req() req: AuthenticatedRequest,
     @Param('id') id: string,
-    @Body(new ZodValidationPipe(UpdateLeaveRequestStatusSchema))
-    dto: UpdateLeaveRequestStatusDTO,
+    @Body(new ZodValidationPipe(UpdateUnifiedLeaveStatusSchema))
+    dto: UpdateUnifiedLeaveStatusDTO,
   ) {
-    return this.leaveService.updateStatus(
-      req.user.tenantId,
-      id,
-      req.user.sub || req.user.userId,
-      dto,
-    );
+    return this.leaveService.updateStatus(getTenantId(req), id, req.user, dto);
   }
 }

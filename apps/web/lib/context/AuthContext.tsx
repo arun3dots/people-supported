@@ -42,15 +42,9 @@ interface User {
   activeBranchId?: string | null;
 }
 
-export interface LoginResult {
-  requiresMfa?: boolean;
-  mfaSetupRequired?: boolean;
-}
-
 interface AuthContextType {
   user: User | null;
   loading: boolean;
-  login: (data: { email: string; password: string }) => Promise<LoginResult>;
   logout: () => Promise<void>;
   refreshUser: () => Promise<void>;
 }
@@ -257,47 +251,11 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     };
   }, [user, logout]);
 
-  const login = async (data: {
-    email: string;
-    password: string;
-  }): Promise<LoginResult> => {
-    const res = await fetch(`${API_URL}/auth/login`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(data),
-      credentials: "include",
-    });
-
-    if (!res.ok) {
-      const err = await res.json();
-      throw new Error(err.message || "Login failed");
-    }
-
-    const body = (await res.json()) as {
-      requiresMfa?: boolean;
-      mfaSetupRequired?: boolean;
-    };
-    const result = {
-      requiresMfa: Boolean(body.requiresMfa),
-      mfaSetupRequired: Boolean(body.mfaSetupRequired),
-    };
-    if (result.requiresMfa) {
-      setUser(null);
-      stopRefreshTimer();
-      resetSessionStatus();
-      return result;
-    }
-
-    await refreshUser();
-    return result;
-  };
-
   return (
     <AuthContext.Provider
       value={{
         user,
         loading,
-        login,
         logout,
         refreshUser,
       }}

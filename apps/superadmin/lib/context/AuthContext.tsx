@@ -37,7 +37,6 @@ interface User {
 interface AuthContextType {
   user: User | null;
   loading: boolean;
-  login: (data: { email: string; password: string }) => Promise<void>;
   logout: () => Promise<void>;
   refreshUser: () => Promise<void>;
 }
@@ -167,22 +166,6 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     [stopRefreshTimer],
   );
 
-  const login = async (data: { email: string; password: string }) => {
-    const res = await fetch(`${API_URL}/auth/login`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(data),
-      credentials: "include",
-    });
-
-    if (!res.ok) {
-      const err = (await res.json().catch(() => ({}))) as { message?: string };
-      throw new Error(err.message || "Login failed");
-    }
-
-    await refreshUser();
-  };
-
   const logout = async () => {
     beginLogout();
     stopRefreshTimer();
@@ -205,7 +188,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
 
   return (
     <AuthContext.Provider
-      value={{ user, loading, login, logout, refreshUser }}
+      value={{ user, loading, logout, refreshUser }}
     >
       {children}
     </AuthContext.Provider>

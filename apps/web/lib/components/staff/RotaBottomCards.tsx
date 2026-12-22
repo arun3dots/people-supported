@@ -14,6 +14,7 @@ interface RotaBottomCardsProps {
   weekHours: number;
   shiftCount: number;
   cycleHours: number;
+  contractedHoursPerWeek?: number | null;
   clockInStatus: string;
   requests: ShiftRequest[];
   onRequestLeave: () => void;
@@ -23,10 +24,15 @@ export function RotaBottomCards({
   weekHours,
   shiftCount,
   cycleHours,
+  contractedHoursPerWeek,
   clockInStatus,
   requests,
   onRequestLeave,
 }: RotaBottomCardsProps) {
+  const twoWeekContracted =
+    typeof contractedHoursPerWeek === "number" && contractedHoursPerWeek > 0
+      ? Math.round(contractedHoursPerWeek * 2 * 10) / 10
+      : null;
   return (
     <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2 font-['Outfit',sans-serif]">
       {/* Hours Summary Card */}
@@ -52,7 +58,9 @@ export function RotaBottomCards({
                 Two-week cycle
               </Text>
               <Text size="md" weight="semibold" className="text-slate-900">
-                {cycleHours} h vs 80.5 h contracted
+                {twoWeekContracted !== null
+                  ? `${cycleHours} h vs ${twoWeekContracted} h contracted`
+                  : `${cycleHours} h scheduled (Flexible / Bank)`}
               </Text>
             </div>
 
@@ -96,7 +104,8 @@ export function RotaBottomCards({
                   const state: "success" | "danger" | "warning" =
                     req.status === "Approved"
                       ? "success"
-                      : req.status === "Rejected"
+                      : req.status === "Rejected" ||
+                          (req.status as string) === "Declined"
                         ? "danger"
                         : "warning";
 

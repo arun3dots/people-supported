@@ -17,13 +17,14 @@ import {
 } from "@repo/ui/components/ui";
 
 const MODULE_LIST = [
-  { id: "dashboard", label: "Dashboard", desc: "Main metrics & summary widgets" },
-  { id: "residents", label: "Residents Directory", desc: "Resident care records, profiles & care plans" },
-  { id: "staff", label: "Staff Management", desc: "Staff directory, rotas, leave requests & assignments" },
-  { id: "facilities", label: "Facility Setup", desc: "Unit, wing, room & bed configurations" },
-  { id: "payments", label: "Payments & Billing", desc: "Invoices, funding details & expense claims" },
-  { id: "settings", label: "System Settings", desc: "Organisation settings, security & user access" },
-  { id: "riskAssessments", label: "Risk Assessments", desc: "Resident risk evaluations, approvals & templates" },
+  { id: "dashboard", label: "Dashboard", desc: "Main metrics & summary widgets", expectedScopes: 3 },
+  { id: "residents", label: "Residents Directory", desc: "Resident care records, profiles & care plans", expectedScopes: 3 },
+  { id: "staff", label: "Staff Management", desc: "Staff directory, compliance profiles & assignments", expectedScopes: 3 },
+  { id: "rota", label: "Rota & Staffing", desc: "Multi-setting rotas, safe staffing, open shifts, agency, leave & swaps", expectedScopes: 8 },
+  { id: "facilities", label: "Facility Setup", desc: "Unit, wing, room & bed configurations", expectedScopes: 3 },
+  { id: "payments", label: "Payments & Billing", desc: "Invoices, funding details & expense claims", expectedScopes: 3 },
+  { id: "settings", label: "System Settings", desc: "Organisation settings, security & user access", expectedScopes: 3 },
+  { id: "riskAssessments", label: "Risk Assessments", desc: "Resident risk evaluations, approvals & templates", expectedScopes: 5 },
 ];
 
 export function PermissionsTab() {
@@ -98,20 +99,27 @@ export function PermissionsTab() {
                 </TableCell>
 
                 {roles?.map((role) => {
-                  const rolePerms = role.permissions as Record<string, { read?: boolean; write?: boolean; delete?: boolean }> | undefined;
+                  const rolePerms = role.permissions as Record<string, Record<string, boolean>> | undefined;
                   const p = rolePerms?.[mod.id] || {
                     read: false,
                     write: false,
                     delete: false,
                   };
-                  const hasFullAccess = p.read && p.write && p.delete;
-                  const hasAny = p.read || p.write || p.delete;
+                  const flags = Object.values(p).filter((v): v is boolean => typeof v === "boolean");
+                  const totalScopes = Math.max(flags.length, mod.expectedScopes);
+                  const grantedCount = flags.filter(Boolean).length;
+                  const hasFullAccess = grantedCount >= totalScopes && totalScopes > 0;
+                  const hasAny = grantedCount > 0;
 
                   return (
                     <TableCell key={role.id} className="text-center">
                       {hasFullAccess ? (
                         <Badge variant="secondary" state="success" className="px-2 py-0.5 shadow-none">
                           Full Access
+                        </Badge>
+                      ) : hasAny && totalScopes > 3 ? (
+                        <Badge variant="secondary" state="info" className="px-2 py-0.5 shadow-none">
+                          {grantedCount}/{totalScopes} Scopes
                         </Badge>
                       ) : hasAny ? (
                         <div className="inline-flex items-center gap-1 font-mono text-md font-bold bg-white border border-slate-200/80 px-2 py-0.5 rounded text-slate-700">

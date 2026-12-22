@@ -5,33 +5,49 @@ import {
   Body,
   Patch,
   Param,
+  Query,
   UseGuards,
   Req,
+  Optional,
 } from '@nestjs/common';
+import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
+import {
+  CreateShiftRequestSchema,
+  UpdateShiftRequestStatusSchema,
+} from '@repo/schema';
 import { ShiftRequestsService } from './shift-requests.service';
 import {
   CreateShiftRequestDto,
   UpdateShiftRequestStatusDto,
 } from './dto/shift-requests.dto';
-import {
-  CreateShiftRequestSchema,
-  UpdateShiftRequestStatusSchema,
-} from '@repo/schema';
 import { ZodValidationPipe } from '../common/pipes/zod.pipe';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
+import { PermissionsGuard } from '../common/guards/permissions.guard';
+import { Permissions } from '../common/decorators/permissions.decorator';
 import { AuthenticatedRequest } from '../common/interfaces/request.interface';
-import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
-import { requireBranchId } from '../common/utils/scope.util';
+import {
+  getTenantId,
+  requireBranchId,
+  resolveBranchId,
+} from '../common/utils/scope.util';
+import { AccessClient } from '../auth-access/integration/access-client';
+import { hasRotaPermission } from './services/rota-auth.helper';
 
-@ApiTags('Shift Requests')
+@ApiTags('Shift Requests (Compat Adapter)')
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard)
 @Controller('shift-requests')
 export class ShiftRequestsController {
-  constructor(private readonly shiftRequestsService: ShiftRequestsService) {}
+  constructor(
+    private readonly shiftRequestsService: ShiftRequestsService,
+    @Optional() private readonly access?: AccessClient,
+  ) {}
 
   @Post()
-  @ApiOperation({ summary: 'Submit a new shift request (leave, change, etc.)' })
+  @ApiOperation({
+    summary:
+      'Submit a shift request (compat adapter -> LeaveRequest / ShiftSwapRequest)',
+  })
   create(
     @Body(new ZodValidationPipe(CreateShiftRequestSchema))
     createDto: CreateShiftRequestDto,
@@ -39,8 +55,8 @@ export class ShiftRequestsController {
   ) {
     return this.shiftRequestsService.create(
       createDto,
-      req.user.tenantId!,
-      req.user.userId,
+      getTenantId(req),
+      req.user,
       requireBranchId(req),
     );
   }
@@ -48,20 +64,26 @@ export class ShiftRequestsController {
   @Get()
   @ApiOperation({
     summary:
-      'Get all shift requests (Staff see their own, Admins see all for tenant)',
+      'Get shift requests (staff see own; rota managers see branch scope)',
   })
-  findAll(@Req() req: AuthenticatedRequest) {
-    const isAdmin = ['ADMIN', 'SUPERADMIN'].includes(
-      req.user.roleName.toUpperCase(),
-    );
+  async findAll(
+    @Req() req: AuthenticatedRequest,
+    @Query('branchId') branchId?: string,
+  ) {
+    const canManage =
+      (await hasRotaPermission(req.user, 'rota.manageRequests', this.access)) ||
+      (await hasRotaPermission(req.user, 'rota.read', this.access));
     return this.shiftRequestsService.findAll(
-      req.user.tenantId!,
-      isAdmin ? undefined : req.user.userId,
+      getTenantId(req),
+      canManage ? undefined : req.user.userId,
+      canManage ? resolveBranchId(req, branchId) : undefined,
     );
   }
 
   @Patch(':id/status')
-  @ApiOperation({ summary: 'Update shift request status (Admin only)' })
+  @UseGuards(PermissionsGuard)
+  @Permissions('rota.manageRequests')
+  @ApiOperation({ summary: 'Approve or reject a shift/leave request' })
   updateStatus(
     @Param('id') id: string,
     @Body(new ZodValidationPipe(UpdateShiftRequestStatusSchema))
@@ -71,8 +93,8 @@ export class ShiftRequestsController {
     return this.shiftRequestsService.updateStatus(
       id,
       updateDto,
-      req.user.tenantId!,
-      req.user.userId,
+      getTenantId(req),
+      req.user,
     );
   }
 }

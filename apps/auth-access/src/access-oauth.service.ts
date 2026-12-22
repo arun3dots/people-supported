@@ -54,6 +54,8 @@ const idClaimsSchema = baseClaims.extend({
   nonce: z.string().optional(),
   auth_time: z.number().int().positive(),
   at_hash: z.string().optional(),
+  email: z.string().email().optional(),
+  email_verified: z.boolean().optional(),
   amr: z.array(z.string()).optional(),
   acr: z.string().optional(),
 });
@@ -141,6 +143,10 @@ export class AccessOAuthService {
       authenticatedAt: exchanged.authenticatedAt.toISOString(),
       refreshToken: sealValue(exchanged.refreshToken, settings.encryptionKey),
       mfaVerified: exchanged.mfaVerified,
+      ...(exchanged.email ? { email: exchanged.email } : {}),
+      ...(exchanged.emailVerified !== undefined
+        ? { emailVerified: exchanged.emailVerified }
+        : {}),
     };
   }
 
@@ -177,6 +183,10 @@ export class AccessOAuthService {
       authenticatedAt: next.authenticatedAt.toISOString(),
       refreshToken: sealValue(next.refreshToken, settings.encryptionKey),
       mfaVerified: next.mfaVerified,
+      ...(next.email ? { email: next.email } : {}),
+      ...(next.emailVerified !== undefined
+        ? { emailVerified: next.emailVerified }
+        : {}),
     };
   }
 
@@ -306,6 +316,10 @@ export class AccessOAuthService {
         authenticatedAt: new Date(id.auth_time * 1000),
         refreshToken: tokens.refresh_token,
         mfaVerified: assurance.mfaVerified,
+        ...(id.email ? { email: id.email.trim().toLowerCase() } : {}),
+        ...(id.email_verified !== undefined
+          ? { emailVerified: id.email_verified }
+          : {}),
       };
     } catch (error) {
       if (

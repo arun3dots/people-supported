@@ -22,6 +22,14 @@ export const supportedLivingAccessCatalog = [
   "riskAssessments.delete",
   "riskAssessments.approve",
   "riskAssessments.manageTemplates",
+  "rota.read",
+  "rota.write",
+  "rota.publish",
+  "rota.delete",
+  "rota.overrideCompliance",
+  "rota.manageRequests",
+  "rota.manageAgency",
+  "rota.managePolicy",
 ] as const;
 
 export const accessActorSchema = z
@@ -154,6 +162,7 @@ export const accessDirectoryOperationSchema = z.enum([
   "disable",
   "enable",
   "reset-password",
+  "reset-mfa",
 ]);
 
 export const accessDirectoryEnsureSchema = z
@@ -256,6 +265,8 @@ export const accessOAuthIdentitySchema = z
     authenticatedAt: z.string().datetime(),
     refreshToken: z.string().min(1).max(8192),
     mfaVerified: z.literal(true),
+    email: z.string().email().optional(),
+    emailVerified: z.boolean().optional(),
   })
   .strict();
 

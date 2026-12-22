@@ -1,122 +1,80 @@
-import { Test, TestingModule } from '@nestjs/testing';
-import { AuthService } from './auth.service';
-import { UsersService } from '../users/users.service';
-import { JwtService } from '@nestjs/jwt';
-import { RefreshTokenService } from './refresh-token.service';
-import { MailService } from '../common/mail/mail.service';
-import { AuditService } from '../audit/audit.service';
-import { MfaService } from './mfa.service';
-import { PasswordService } from './password.service';
 import { UnauthorizedException } from '@nestjs/common';
-import * as bcrypt from 'bcrypt';
+import { prisma } from '@repo/db';
+import { AuthService } from './auth.service';
 
-jest.mock('bcrypt');
 jest.mock('@repo/db', () => ({
   prisma: {
-    branch: {
-      findFirst: jest.fn().mockResolvedValue({ id: 'branch-123' }),
-      create: jest.fn().mockResolvedValue({ id: 'branch-123' }),
-    },
-    tenant: {
-      findUnique: jest.fn().mockResolvedValue({ id: 'tenant-123' }),
-    },
-    userBranch: {
-      upsert: jest.fn().mockResolvedValue({ branchId: 'branch-123' }),
-      findMany: jest.fn().mockResolvedValue([{ branchId: 'branch-123' }]),
-    },
-    user: {
-      update: jest.fn().mockResolvedValue({}),
-    },
+    tenant: { findFirst: jest.fn() },
+    user: { findFirst: jest.fn() },
+    payment: { findFirst: jest.fn() },
   },
 }));
 
 describe('AuthService', () => {
   let service: AuthService;
-  let usersService: jest.Mocked<Pick<UsersService, 'findByEmail' | 'findById'>>;
-  let jwtService: jest.Mocked<Pick<JwtService, 'sign'>>;
-  let refreshTokenService: jest.Mocked<
-    Pick<RefreshTokenService, 'createRefreshToken'>
-  >;
 
-  const mockUser = {
-    id: 'user-123',
-    email: 'test@example.com',
-    passwordHash: 'hashed-password',
-    role: { name: 'Admin' },
-    tenantId: 'tenant-123',
-  };
-
-  beforeEach(async () => {
-    usersService = {
-      findByEmail: jest.fn(),
-      findById: jest.fn(),
-    } as unknown as jest.Mocked<Pick<UsersService, 'findByEmail' | 'findById'>>;
-
-    jwtService = {
-      sign: jest.fn().mockReturnValue('mocked-jwt-token'),
-    } as unknown as jest.Mocked<Pick<JwtService, 'sign'>>;
-
-    refreshTokenService = {
-      createRefreshToken: jest.fn().mockResolvedValue('refresh-token'),
-    } as unknown as jest.Mocked<
-      Pick<RefreshTokenService, 'createRefreshToken'>
-    >;
-
-    const module: TestingModule = await Test.createTestingModule({
-      providers: [
-        AuthService,
-        { provide: UsersService, useValue: usersService },
-        { provide: JwtService, useValue: jwtService },
-        { provide: RefreshTokenService, useValue: refreshTokenService },
-        { provide: MailService, useValue: {} },
-        { provide: AuditService, useValue: {} },
-        {
-          provide: MfaService,
-          useValue: { isMfaConfigured: jest.fn().mockResolvedValue(false) },
-        },
-        {
-          provide: PasswordService,
-          useValue: {
-            checkPasswordNotBreached: jest.fn().mockReturnValue(true),
-          },
-        },
-      ],
-    }).compile();
-
-    service = module.get<AuthService>(AuthService);
+  beforeEach(() => {
+    jest.clearAllMocks();
+    service = new AuthService();
   });
 
-  describe('validateUser', () => {
-    it('returns the user without passwordHash on valid credentials', async () => {
-      usersService.findByEmail.mockResolvedValue(mockUser as never);
-      (bcrypt.compare as jest.Mock).mockResolvedValue(true);
-
-      const result = await service.validateUser('test@example.com', 'password');
-      expect(result).toHaveProperty('id', 'user-123');
-      expect(result).not.toHaveProperty('passwordHash');
-    });
-
-    it('throws UnauthorizedException on unknown email', async () => {
-      usersService.findByEmail.mockResolvedValue(null);
-      await expect(
-        service.validateUser('wrong@example.com', 'password'),
-      ).rejects.toThrow(UnauthorizedException);
-    });
-
-    it('throws UnauthorizedException on wrong password', async () => {
-      usersService.findByEmail.mockResolvedValue(mockUser as never);
-      (bcrypt.compare as jest.Mock).mockResolvedValue(false);
-      await expect(
-        service.validateUser('test@example.com', 'wrongpassword'),
-      ).rejects.toThrow(UnauthorizedException);
-    });
+  it('rejects unauthenticated callers', async () => {
+    await expect(service.getMe({} as never)).rejects.toThrow(
+      UnauthorizedException,
+    );
   });
 
-  describe('login', () => {
-    it('issues an access token and a refresh token', async () => {
-      const result = await service.login(mockUser as never);
-      expect(result.access_token).toBe('mocked-jwt-token');
-      expect(result.refresh_token).toBe('refresh-token');
+  it('returns live SuperAdmin profile without legacy MFA flags', async () => {
+    (prisma.user.findFirst as jest.Mock).mockResolvedValue({
+      id: 'sa-1',
+      isActive: true,
+      lockedUntil: null,
+      profile: { profilePhotoUrl: null },
+      role: { name: 'SuperAdmin', permissions: null, deletedAt: null },
     });
+
+    const result = await service.getMe({
+      userId: 'sa-1',
+      email: 'admin@platform.com',
+      roleName: 'SuperAdmin',
+      mfaVerified: true,
+    });
+
+    expect(result.roleName).toBe('SuperAdmin');
+    expect(result.mfaVerified).toBe(true);
+    expect(result.mfaSetupRequired).toBe(false);
+    expect(result.subscriptionStatus).toBe('active');
+  });
+
+  it('returns live tenant user profile with subscription status', async () => {
+    (prisma.tenant.findFirst as jest.Mock).mockResolvedValue({
+      status: 'Active',
+      subscriptionStatus: 'active',
+      name: 'Acme Care',
+      primaryContactName: 'Alice',
+    });
+    (prisma.user.findFirst as jest.Mock).mockResolvedValue({
+      isActive: true,
+      lockedUntil: null,
+      emailVerified: true,
+      profile: { profilePhotoUrl: 'avatar.png' },
+      role: { name: 'Admin', permissions: null, deletedAt: null },
+      branches: [{ branchId: 'branch-1' }],
+    });
+
+    const result = await service.getMe({
+      userId: 'user-1',
+      email: 'alice@acme.test',
+      roleName: 'Admin',
+      tenantId: 'tenant-1',
+      activeBranchId: 'stale-branch',
+      mfaVerified: true,
+    });
+
+    expect(result.organizationName).toBe('Acme Care');
+    expect(result.branchIds).toEqual(['branch-1']);
+    expect(result.activeBranchId).toBe('branch-1');
+    expect(result.avatarUrl).toBe('avatar.png');
+    expect(result.mfaVerified).toBe(true);
   });
 });

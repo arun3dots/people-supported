@@ -5,6 +5,7 @@ import {
   ForbiddenException,
   BadRequestException,
   Logger,
+  Optional,
 } from '@nestjs/common';
 import {
   prisma,
@@ -35,6 +36,7 @@ import { paginate, resolvePagination } from '../common/utils/pagination.util';
 import { S3StorageService } from '../storage/s3.service';
 import type { ActorContext } from '../common/interfaces/actor.interface';
 import { PasswordGeneratorService } from '../common/services/password-generator.service';
+import { RotaReadFacade } from '../rota-read/rota-read.facade';
 import { getStaffOnLeaveIds } from './staff-leave.util';
 
 /**
@@ -48,6 +50,18 @@ export interface StaffDetail extends User {
   address: string | null;
   startDate: Date | null;
   department: string | null;
+  contractType: string | null;
+  contractedHoursPerWeek: number | null;
+  schemeId: string | null;
+  propertyId: string | null;
+  nmcPin: string | null;
+  nmcPinExpiry: Date | null;
+  nmcRevalidationDate: Date | null;
+  wtrOptOut: boolean;
+  wtrOptOutSignedAt: Date | null;
+  isBankStaff: boolean;
+  defaultOperationalRole: string | null;
+  isDriver: boolean;
   emergencyContacts?: any[] | null;
   isOnLeave?: boolean;
 }
@@ -61,6 +75,8 @@ export class StaffService {
     private auditService: AuditService,
     private s3Service: S3StorageService,
     private passwordGeneratorService: PasswordGeneratorService,
+    @Optional()
+    private readonly rotaRead: RotaReadFacade = new RotaReadFacade(),
   ) {}
 
   /** Decrypt a stored value, tolerating legacy/plaintext rows. */
@@ -104,6 +120,14 @@ export class StaffService {
       schemeId: profile?.schemeId ?? null,
       propertyId: profile?.propertyId ?? user.assignedWings?.[0]?.id ?? null,
       employmentDetails: profile?.employmentDetails ?? null,
+      nmcPin: profile?.nmcPin ?? null,
+      nmcPinExpiry: profile?.nmcPinExpiry ?? null,
+      nmcRevalidationDate: profile?.nmcRevalidationDate ?? null,
+      wtrOptOut: profile?.wtrOptOut ?? false,
+      wtrOptOutSignedAt: profile?.wtrOptOutSignedAt ?? null,
+      isBankStaff: profile?.isBankStaff ?? false,
+      defaultOperationalRole: profile?.defaultOperationalRole ?? null,
+      isDriver: profile?.isDriver ?? false,
       emergencyContacts: quals.emergencyContacts ?? null,
       isOnLeave: !!isOnLeave,
     } as unknown as StaffDetail;
@@ -216,11 +240,26 @@ export class StaffService {
                 phoneNumber: createStaffDto.phone,
                 addressLine1: createStaffDto.address ?? undefined,
                 department: createStaffDto.department ?? undefined,
-                contractType: createStaffDto.contractType ?? undefined,
+                contractType: createStaffDto.contractType?.trim() || undefined,
                 contractedHoursPerWeek:
                   createStaffDto.contractedHoursPerWeek ?? undefined,
-                schemeId: createStaffDto.schemeId ?? undefined,
-                propertyId: createStaffDto.propertyId ?? undefined,
+                schemeId: createStaffDto.schemeId?.trim() || undefined,
+                propertyId: createStaffDto.propertyId?.trim() || undefined,
+                nmcPin: createStaffDto.nmcPin?.trim().toUpperCase() || null,
+                nmcPinExpiry: createStaffDto.nmcPinExpiry
+                  ? new Date(createStaffDto.nmcPinExpiry)
+                  : undefined,
+                nmcRevalidationDate: createStaffDto.nmcRevalidationDate
+                  ? new Date(createStaffDto.nmcRevalidationDate)
+                  : undefined,
+                wtrOptOut: createStaffDto.wtrOptOut ?? false,
+                wtrOptOutSignedAt: createStaffDto.wtrOptOutSignedAt
+                  ? new Date(createStaffDto.wtrOptOutSignedAt)
+                  : undefined,
+                isBankStaff: createStaffDto.isBankStaff ?? false,
+                defaultOperationalRole:
+                  createStaffDto.defaultOperationalRole?.trim() || undefined,
+                isDriver: createStaffDto.isDriver ?? false,
                 startDate: createStaffDto.startDate
                   ? new Date(createStaffDto.startDate)
                   : undefined,
@@ -359,6 +398,14 @@ export class StaffService {
             assignedResidents: true,
             profile: true,
             dbsCheck: true,
+            rightToWork: {
+              select: {
+                id: true,
+                rtwStatus: true,
+                expiryDate: true,
+                maxHoursPerWeek: true,
+              },
+            },
           },
         }),
       () => prisma.user.count({ where }),
@@ -366,7 +413,12 @@ export class StaffService {
 
     const users = pageResult.data;
 
-    const onLeaveUserIds = await getStaffOnLeaveIds(users, branchId);
+    const onLeaveUserIds = await getStaffOnLeaveIds(
+      users,
+      branchId,
+      new Date(),
+      this.rotaRead,
+    );
 
     const staffDetails = users.map((user) =>
       this.toStaffDetail(user, onLeaveUserIds.has(user.id)),
@@ -406,6 +458,14 @@ export class StaffService {
         assignedBeds: true,
         assignedResidents: true,
         profile: true,
+        rightToWork: {
+          select: {
+            id: true,
+            rtwStatus: true,
+            expiryDate: true,
+            maxHoursPerWeek: true,
+          },
+        },
       },
     });
     if (!user) {
@@ -450,17 +510,12 @@ export class StaffService {
   ): Promise<StaffDetail> {
     const user = await this.findOne(id, tenantId, userId, actor);
     const now = new Date();
-    const activeLeave = await prisma.shiftRequest.findFirst({
-      where: {
-        tenantId,
-        userId: id,
-        type: 'Leave',
-        status: 'Approved',
-        startTime: { lte: now },
-        endTime: { gte: now },
-      },
-    });
-    return this.toStaffDetail(user, !!activeLeave);
+    const onLeaveSet = await this.rotaRead.getStaffOnLeaveIds(
+      tenantId,
+      [id],
+      now,
+    );
+    return this.toStaffDetail(user, onLeaveSet.has(id));
   }
 
   async update(
@@ -541,6 +596,26 @@ export class StaffService {
               phoneNumber: updateStaffDto.phone,
               addressLine1: updateStaffDto.address,
               department: updateStaffDto.department ?? undefined,
+              contractType: updateStaffDto.contractType?.trim() || null,
+              contractedHoursPerWeek:
+                updateStaffDto.contractedHoursPerWeek ?? undefined,
+              schemeId: updateStaffDto.schemeId?.trim() || null,
+              propertyId: updateStaffDto.propertyId?.trim() || null,
+              nmcPin: updateStaffDto.nmcPin?.trim().toUpperCase() || null,
+              nmcPinExpiry: updateStaffDto.nmcPinExpiry
+                ? new Date(updateStaffDto.nmcPinExpiry)
+                : null,
+              nmcRevalidationDate: updateStaffDto.nmcRevalidationDate
+                ? new Date(updateStaffDto.nmcRevalidationDate)
+                : null,
+              wtrOptOut: updateStaffDto.wtrOptOut ?? false,
+              wtrOptOutSignedAt: updateStaffDto.wtrOptOutSignedAt
+                ? new Date(updateStaffDto.wtrOptOutSignedAt)
+                : null,
+              isBankStaff: updateStaffDto.isBankStaff ?? false,
+              defaultOperationalRole:
+                updateStaffDto.defaultOperationalRole?.trim() || null,
+              isDriver: updateStaffDto.isDriver ?? false,
               startDate: updateStaffDto.startDate
                 ? new Date(updateStaffDto.startDate)
                 : undefined,
@@ -555,6 +630,62 @@ export class StaffService {
               addressLine1: updateStaffDto.address,
               ...(updateStaffDto.department !== undefined
                 ? { department: updateStaffDto.department }
+                : {}),
+              ...(updateStaffDto.contractType !== undefined
+                ? { contractType: updateStaffDto.contractType?.trim() || null }
+                : {}),
+              ...(updateStaffDto.contractedHoursPerWeek !== undefined
+                ? {
+                    contractedHoursPerWeek:
+                      updateStaffDto.contractedHoursPerWeek,
+                  }
+                : {}),
+              ...(updateStaffDto.schemeId !== undefined
+                ? { schemeId: updateStaffDto.schemeId?.trim() || null }
+                : {}),
+              ...(updateStaffDto.propertyId !== undefined
+                ? { propertyId: updateStaffDto.propertyId?.trim() || null }
+                : {}),
+              ...(updateStaffDto.nmcPin !== undefined
+                ? {
+                    nmcPin: updateStaffDto.nmcPin?.trim().toUpperCase() || null,
+                  }
+                : {}),
+              ...(updateStaffDto.nmcPinExpiry !== undefined
+                ? {
+                    nmcPinExpiry: updateStaffDto.nmcPinExpiry
+                      ? new Date(updateStaffDto.nmcPinExpiry)
+                      : null,
+                  }
+                : {}),
+              ...(updateStaffDto.nmcRevalidationDate !== undefined
+                ? {
+                    nmcRevalidationDate: updateStaffDto.nmcRevalidationDate
+                      ? new Date(updateStaffDto.nmcRevalidationDate)
+                      : null,
+                  }
+                : {}),
+              ...(updateStaffDto.wtrOptOut !== undefined
+                ? { wtrOptOut: updateStaffDto.wtrOptOut }
+                : {}),
+              ...(updateStaffDto.wtrOptOutSignedAt !== undefined
+                ? {
+                    wtrOptOutSignedAt: updateStaffDto.wtrOptOutSignedAt
+                      ? new Date(updateStaffDto.wtrOptOutSignedAt)
+                      : null,
+                  }
+                : {}),
+              ...(updateStaffDto.isBankStaff !== undefined
+                ? { isBankStaff: updateStaffDto.isBankStaff }
+                : {}),
+              ...(updateStaffDto.defaultOperationalRole !== undefined
+                ? {
+                    defaultOperationalRole:
+                      updateStaffDto.defaultOperationalRole?.trim() || null,
+                  }
+                : {}),
+              ...(updateStaffDto.isDriver !== undefined
+                ? { isDriver: updateStaffDto.isDriver }
                 : {}),
               startDate: updateStaffDto.startDate
                 ? new Date(updateStaffDto.startDate)
@@ -868,6 +999,14 @@ export class StaffService {
         assignedBeds: true,
         assignedResidents: true,
         profile: true,
+        rightToWork: {
+          select: {
+            id: true,
+            rtwStatus: true,
+            expiryDate: true,
+            maxHoursPerWeek: true,
+          },
+        },
       },
     });
 

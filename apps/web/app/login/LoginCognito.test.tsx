@@ -16,11 +16,6 @@ vi.mock("next/image", () => ({
     }),
 }));
 
-vi.mock("./components/LoginForm", () => ({
-  LoginForm: () =>
-    React.createElement("form", { "aria-label": "Legacy password form" }),
-}));
-
 vi.mock("../../lib/context/AuthContext", () => ({
   useAuth: () => authState,
 }));
@@ -44,30 +39,18 @@ describe("/login Cognito integration", () => {
     vi.restoreAllMocks();
   });
 
-  it("hides Cognito CTA when disabled and preserves legacy login form", async () => {
-    process.env.COGNITO_AUTH_ENABLED = "false";
-    render(await LoginPage({ searchParams: Promise.resolve({}) }));
-    expect(
-      screen.getByRole("form", { name: "Legacy password form" }),
-    ).toBeInTheDocument();
-    expect(screen.queryByRole("link", { name: /Sign in with Cognito/i })).toBeNull();
-  });
-
   it("renders same-origin Cognito CTA even when NEXT_PUBLIC_API_URL points to a separate API origin", async () => {
-    process.env.COGNITO_AUTH_ENABLED = "true";
-    process.env.LEGACY_AUTH_ENABLED = "false";
+    process.env.COGNITO_DIRECT_LOGIN_ENABLED = "false";
     process.env.NEXT_PUBLIC_API_URL = "https://api-demo.cantracare.com/api";
 
     render(await LoginPage({ searchParams: Promise.resolve({}) }));
     const link = screen.getByRole("link", { name: /Sign in with Cognito/i });
     expect(link).toHaveAttribute("href", "/api/auth/cognito/start");
-    expect(screen.queryByRole("form", { name: "Legacy password form" })).toBeNull();
+    expect(screen.queryByRole("form", { name: /Legacy/i })).toBeNull();
   });
 
   it("hides AWS Hosted UI redirect and shows native email sign-in when direct login is enabled", async () => {
-    process.env.COGNITO_AUTH_ENABLED = "true";
     process.env.COGNITO_DIRECT_LOGIN_ENABLED = "true";
-    process.env.LEGACY_AUTH_ENABLED = "false";
 
     render(await LoginPage({ searchParams: Promise.resolve({}) }));
     expect(screen.queryByRole("link", { name: /Sign in with Cognito/i })).toBeNull();
@@ -77,8 +60,6 @@ describe("/login Cognito integration", () => {
   });
 
   it("renders specific alerts for MFA failure, disabled accounts, and session expiry", async () => {
-    process.env.COGNITO_AUTH_ENABLED = "true";
-
     const { unmount } = render(
       await LoginPage({
         searchParams: Promise.resolve({ cognito: "failed", reason: "mfa_failed" }),
@@ -107,7 +88,6 @@ describe("/login Cognito integration", () => {
   });
 
   it("completes navigation to next path once Cognito session user loads", async () => {
-    process.env.COGNITO_AUTH_ENABLED = "true";
     authState.user = { userId: "u-1", mfaVerified: true };
     const replace = vi.fn();
     Object.defineProperty(window, "location", {

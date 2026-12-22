@@ -1,0 +1,56 @@
+{
+  "name": "@repo/rota-engine",
+  "version": "0.0.0",
+  "private": true,
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./types": {
+      "types": "./dist/types.d.ts",
+      "default": "./dist/types.js"
+    },
+    "./uk-time": {
+      "types": "./dist/uk-time.d.ts",
+      "default": "./dist/uk-time.js"
+    },
+    "./setting-defaults": {
+      "types": "./dist/setting-defaults.d.ts",
+      "default": "./dist/setting-defaults.js"
+    },
+    "./compliance-evaluator": {
+      "types": "./dist/compliance-evaluator.d.ts",
+      "default": "./dist/compliance-evaluator.js"
+    },
+    "./safe-staffing": {
+      "types": "./dist/safe-staffing.d.ts",
+      "default": "./dist/safe-staffing.js"
+    },
+    "./pattern-expander": {
+      "types": "./dist/pattern-expander.d.ts",
+      "default": "./dist/pattern-expander.js"
+    },
+    "./sl-hours": {
+      "types": "./dist/sl-hours.d.ts",
+      "default": "./dist/sl-hours.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "dev": "tsc -p tsconfig.build.json --watch",
+    "lint": "eslint . --max-warnings 0",
+    "check-types": "tsc --noEmit",
+    "test": "tsx --test \"src/*.test.ts\""
+  },
+  "devDependencies": {
+    "@repo/eslint-config": "workspace:*",
+    "@repo/typescript-config": "workspace:*",
+    "@types/node": "^22.15.3",
+    "eslint": "^9.39.1",
+    "tsx": "^4.21.0",
+    "typescript": "5.9.3"
+  }
+}

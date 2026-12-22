@@ -4,63 +4,38 @@ import React, { useEffect, useState } from "react";
 import { format } from "date-fns";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import * as z from "zod";
 import {
-  Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter,
-} from "@repo/ui/components/ui/Dialog";
-import { Button } from "@repo/ui/components/ui/Button";
-import { Input } from "@repo/ui/components/ui/Input";
-import { Label } from "@repo/ui/components/ui/Label";
-import {
-  Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
-} from "@repo/ui/components/ui/Select";
-import { Briefcase, ExternalLink, Globe, Fingerprint, AlertCircle } from "lucide-react";
-import { DatePicker } from "@repo/ui/components/ui";
-import { useUpsertRtwMutation, useUploadComplianceDocumentMutation, type RtwRecord } from "../../../../../../../lib/queries/staff/useComplianceQueries";
+  Button,
+  DatePicker,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  Input,
+  Label,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@repo/ui/components/ui";
+import { Briefcase, ExternalLink, Fingerprint, Globe } from "lucide-react";
 import { useToast } from "@repo/ui/hooks";
-import { FileUploadField } from "./FileUploadField";
 import { cn } from "@repo/ui/lib/utils";
-
-const rtwSchema = z.object({
-  verificationType: z.enum(["Manual", "ShareCode", "IDVT"]),
-  documentType: z.string().optional(),
-  documentNumber: z.string().optional(),
-  issueDate: z.string().optional(),
-  expiryDate: z.string().optional(),
-  shareCode: z.string().optional(),
-  idvtProvider: z.string().optional(),
-  transactionRef: z.string().optional(),
-  rtwStatus: z.string().min(1, "Status is required"),
-  verificationDate: z.string().optional(),
-  workRestrictions: z.string().optional(),
-}).superRefine((data, ctx) => {
-  if (data.verificationType === "Manual") {
-    if (!data.documentType) {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Document type is required", path: ["documentType"] });
-    }
-    if (!data.documentNumber) {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Document number is required", path: ["documentNumber"] });
-    }
-  }
-  if (data.verificationType === "ShareCode") {
-    if (!data.shareCode || data.shareCode.length < 9) {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Valid 9-character share code required", path: ["shareCode"] });
-    }
-  }
-  if (data.verificationType === "IDVT") {
-    if (!data.idvtProvider) {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Provider name is required", path: ["idvtProvider"] });
-    }
-    if (!data.transactionRef) {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Transaction reference is required", path: ["transactionRef"] });
-    }
-  }
-  if (data.verificationDate && new Date(data.verificationDate) > new Date()) {
-    ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Cannot be in the future", path: ["verificationDate"] });
-  }
-});
-
-type RtwFormValues = z.infer<typeof rtwSchema>;
+import {
+  useUploadComplianceDocumentMutation,
+  useUpsertRtwMutation,
+  type RtwRecord,
+} from "../../../../../../../lib/queries/staff/useComplianceQueries";
+import { FileUploadField } from "./FileUploadField";
+import {
+  DOCUMENT_TYPES,
+  buildRtwDefaults,
+  rtwSchema,
+  type RtwFormValues,
+} from "./rtwVerification.schema";
 
 interface RtwVerificationFormProps {
   staffId: string;
@@ -70,24 +45,16 @@ interface RtwVerificationFormProps {
   onOpenChange: (open: boolean) => void;
 }
 
-const documentTypes = [
-  "British Passport",
-  "Irish Passport",
-  "Birth Certificate + NI",
-  "Biometric Residence Permit",
-  "Biometric Residence Card",
-  "Other",
-];
-
 export function RtwVerificationForm({
   staffId,
   staffName,
   existing,
   open,
   onOpenChange,
-}: RtwVerificationFormProps) {
+}: RtwVerificationFormProps): React.JSX.Element {
   const { toast } = useToast();
   const [documentFile, setDocumentFile] = useState<File | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   const {
     register,
@@ -98,19 +65,7 @@ export function RtwVerificationForm({
     formState: { errors },
   } = useForm<RtwFormValues>({
     resolver: zodResolver(rtwSchema),
-    defaultValues: {
-      verificationType: (existing?.verificationType as "Manual" | "ShareCode" | "IDVT") || "Manual",
-      documentType: existing?.documentType || "",
-      documentNumber: existing?.documentNumber || "",
-      issueDate: existing?.issueDate?.substring(0, 10) || "",
-      expiryDate: existing?.expiryDate?.substring(0, 10) || "",
-      shareCode: existing?.shareCode || "",
-      idvtProvider: existing?.idvtProvider || "",
-      transactionRef: existing?.transactionRef || "",
-      rtwStatus: existing?.rtwStatus || "Pending",
-      verificationDate: existing?.verificationDate?.substring(0, 10) || new Date().toISOString().substring(0, 10),
-      workRestrictions: existing?.workRestrictions || "",
-    },
+    defaultValues: buildRtwDefaults(existing),
   });
 
   const verificationType = watch("verificationType");
@@ -122,87 +77,78 @@ export function RtwVerificationForm({
 
   useEffect(() => {
     if (open) {
-      reset({
-        verificationType: (existing?.verificationType as "Manual" | "ShareCode" | "IDVT") || "Manual",
-        documentType: existing?.documentType || "",
-        documentNumber: existing?.documentNumber || "",
-        issueDate: existing?.issueDate?.substring(0, 10) || "",
-        expiryDate: existing?.expiryDate?.substring(0, 10) || "",
-        shareCode: existing?.shareCode || "",
-        idvtProvider: existing?.idvtProvider || "",
-        transactionRef: existing?.transactionRef || "",
-        rtwStatus: existing?.rtwStatus || "Pending",
-        verificationDate: existing?.verificationDate?.substring(0, 10) || new Date().toISOString().substring(0, 10),
-        workRestrictions: existing?.workRestrictions || "",
-      });
+      reset(buildRtwDefaults(existing));
       setDocumentFile(null);
     }
   }, [existing, open, reset]);
 
   const mutation = useUpsertRtwMutation(staffId);
   const uploadMutation = useUploadComplianceDocumentMutation(staffId);
-  const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
 
   const onFormSubmit = async (data: RtwFormValues) => {
     if (isSubmitting) return;
     setIsSubmitting(true);
     try {
-      await mutation.mutateAsync(data);
+      const parsedMaxHours =
+        data.maxHoursPerWeek && data.maxHoursPerWeek.trim() !== ""
+          ? Number(data.maxHoursPerWeek)
+          : null;
+      await mutation.mutateAsync({ ...data, maxHoursPerWeek: parsedMaxHours });
       if (documentFile) {
         await uploadMutation.mutateAsync({ file: documentFile, domain: "rtw" });
       }
       toast({
         title: "Success",
-        description: documentFile
-          ? "Right to Work verification and document saved successfully"
-          : "Right to Work verification saved successfully",
+        description: "Right to Work verification saved successfully",
       });
       onOpenChange(false);
-    } catch (err: any) {
+    } catch (err: unknown) {
       toast({
         variant: "destructive",
         title: "Error",
-        description: err?.message || "Failed to save RTW verification",
+        description:
+          err instanceof Error ? err.message : "Failed to save RTW verification",
       });
     } finally {
       setIsSubmitting(false);
     }
   };
 
-  const isPending = isSubmitting || mutation.isPending || uploadMutation.isPending;
+  const isPending =
+    isSubmitting || mutation.isPending || uploadMutation.isPending;
 
   const pathTabs = [
-    { key: "Manual", label: "Manual", icon: <Briefcase className="w-4 h-4" /> },
-    { key: "ShareCode", label: "Share Code", icon: <Globe className="w-4 h-4" /> },
-    { key: "IDVT", label: "Digital (IDVT)", icon: <Fingerprint className="w-4 h-4" /> },
+    { key: "Manual" as const, label: "Manual", icon: <Briefcase className="w-4 h-4" /> },
+    { key: "ShareCode" as const, label: "Share Code", icon: <Globe className="w-4 h-4" /> },
+    { key: "IDVT" as const, label: "Digital (IDVT)", icon: <Fingerprint className="w-4 h-4" /> },
   ];
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent size="2xl">
+      <DialogContent size="2xl" className="max-h-[90vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Briefcase className="w-5 h-5 text-primary" />
             Right to Work Verification — {staffName}
           </DialogTitle>
           <DialogDescription>
-            Complete the verification using one of the three approved paths below.
+            Complete verification and optionally set a Student Visa weekly hour
+            cap enforced by the Rota engine.
           </DialogDescription>
         </DialogHeader>
 
-        <form noValidate onSubmit={handleSubmit(onFormSubmit)} className="space-y-6">
-          {/* Verification Path Tabs */}
-          <div className="flex gap-2 p-1 bg-muted/30 rounded-xl">
+        <form noValidate onSubmit={handleSubmit(onFormSubmit)} className="space-y-4">
+          <div className="flex gap-2 p-1 bg-slate-100 rounded-xl">
             {pathTabs.map((tab) => (
               <button
                 key={tab.key}
                 type="button"
-                onClick={() => setValue("verificationType", tab.key as any)}
+                onClick={() => setValue("verificationType", tab.key)}
                 className={cn(
-                  "flex-1 flex items-center justify-center gap-2 py-2.5 px-3 rounded-lg text-md font-medium transition-all",
+                  "flex-1 flex items-center justify-center gap-2 py-2 px-3 rounded-lg text-sm font-medium transition-all cursor-pointer",
                   verificationType === tab.key
-                    ? "bg-white text-primary shadow-sm border border-primary/20"
-                    : "text-muted-foreground hover:text-foreground"
+                    ? "bg-white text-emerald-800 shadow-xs border border-emerald-200"
+                    : "text-slate-600 hover:text-slate-900",
                 )}
               >
                 {tab.icon} {tab.label}
@@ -210,127 +156,77 @@ export function RtwVerificationForm({
             ))}
           </div>
 
-          {/* Path A: Manual Verification */}
           {verificationType === "Manual" && (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div className="space-y-1.5">
-                <Label required>Document Type</Label>
-                <Select value={documentType} onValueChange={(val) => setValue("documentType", val)}>
-                  <SelectTrigger className={cn(errors.documentType && "border-red-500")}><SelectValue placeholder="Select" /></SelectTrigger>
-                  <SelectContent>
-                    {documentTypes.map((dt) => (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-x-4 gap-y-1">
+              <div className="space-y-1">
+                <Label required className="text-md font-bold text-slate-800">Document Type</Label>
+                <Select value={documentType} onValueChange={(v) => setValue("documentType", v)}>
+                  <SelectTrigger className={cn(errors.documentType && "border-rose-500")}>
+                    <SelectValue placeholder="Select" />
+                  </SelectTrigger>
+                  <SelectContent className="bg-white">
+                    {DOCUMENT_TYPES.map((dt) => (
                       <SelectItem key={dt} value={dt}>{dt}</SelectItem>
                     ))}
                   </SelectContent>
                 </Select>
-                {errors.documentType && <p className="text-md text-red-500 font-medium">{errors.documentType.message}</p>}
               </div>
-              <div className="space-y-1.5">
-                <Label required>Document Number</Label>
-                <Input
-                  {...register("documentNumber")}
-                  placeholder="GBR-123456"
-                  errorMessage={errors.documentNumber?.message}
-                />
+              <div className="space-y-1">
+                <Label required className="text-md font-bold text-slate-800">Document Number</Label>
+                <Input {...register("documentNumber")} placeholder="GBR-123456" errorMessage={errors.documentNumber?.message} />
               </div>
-              <div className="space-y-1.5">
-                <Label>Issue Date</Label>
-                <DatePicker
-                  value={issueDateValue}
-                  onChange={(d) => setValue("issueDate", d ? format(d, "yyyy-MM-dd") : "")}
-                  maxDate={new Date()}
-                  placeholder="Select issue date..."
-                  errorMessage={errors.issueDate?.message}
-                />
+              <div className="space-y-1">
+                <Label className="text-md font-bold text-slate-800">Issue Date</Label>
+                <DatePicker value={issueDateValue} onChange={(d) => setValue("issueDate", d ? format(d, "yyyy-MM-dd") : "")} maxDate={new Date()} placeholder="Select issue date..." />
               </div>
-              <div className="space-y-1.5">
-                <Label>Expiry Date</Label>
-                <DatePicker
-                  value={expiryDateValue}
-                  onChange={(d) => setValue("expiryDate", d ? d.toISOString().substring(0, 10) : "")}
-                  minDate={new Date()}
-                  placeholder="Select expiry date..."
-                  errorMessage={errors.expiryDate?.message}
-                />
+              <div className="space-y-1">
+                <Label className="text-md font-bold text-slate-800">Expiry Date</Label>
+                <DatePicker value={expiryDateValue} onChange={(d) => setValue("expiryDate", d ? format(d, "yyyy-MM-dd") : "")} minDate={new Date()} placeholder="Select expiry date..." />
               </div>
             </div>
           )}
 
-          {/* Path B: Share Code */}
           {verificationType === "ShareCode" && (
-            <div className="space-y-4">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div className="space-y-1.5">
-                  <Label required>Share Code (9 characters)</Label>
-                  <Input
-                    {...register("shareCode")}
-                    onChange={(e) => setValue("shareCode", e.target.value.toUpperCase())}
-                    placeholder="ABC123DEF"
-                    maxLength={9}
-                    errorMessage={errors.shareCode?.message}
-                  />
+            <div className="space-y-2">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-x-4 gap-y-1">
+                <div className="space-y-1">
+                  <Label required className="text-md font-bold text-slate-800">Share Code (9 chars)</Label>
+                  <Input {...register("shareCode")} onChange={(e) => setValue("shareCode", e.target.value.toUpperCase())} placeholder="ABC123DEF" maxLength={9} errorMessage={errors.shareCode?.message} />
                 </div>
-                <div className="space-y-1.5">
-                  <Label>Expiry Date</Label>
-                  <DatePicker
-                    value={expiryDateValue}
-                    onChange={(d) => setValue("expiryDate", d ? d.toISOString().substring(0, 10) : "")}
-                    minDate={new Date()}
-                    placeholder="Select expiry date..."
-                    errorMessage={errors.expiryDate?.message}
-                  />
+                <div className="space-y-1">
+                  <Label className="text-md font-bold text-slate-800">Expiry Date</Label>
+                  <DatePicker value={expiryDateValue} onChange={(d) => setValue("expiryDate", d ? format(d, "yyyy-MM-dd") : "")} minDate={new Date()} placeholder="Select expiry date..." />
                 </div>
               </div>
-              <a
-                href="https://www.gov.uk/view-right-to-work"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-2 text-md text-primary hover:underline"
-              >
+              <a href="https://www.gov.uk/view-right-to-work" target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1.5 text-sm text-emerald-700 hover:underline">
                 <ExternalLink className="w-4 h-4" /> Open GOV.UK Employer Portal
               </a>
             </div>
           )}
 
-          {/* Path C: IDVT */}
           {verificationType === "IDVT" && (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div className="space-y-1.5">
-                <Label required>IDVT Provider</Label>
-                <Input
-                  {...register("idvtProvider")}
-                  placeholder="e.g. Yoti, Post Office"
-                  errorMessage={errors.idvtProvider?.message}
-                />
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-x-4 gap-y-1">
+              <div className="space-y-1">
+                <Label required className="text-md font-bold text-slate-800">IDVT Provider</Label>
+                <Input {...register("idvtProvider")} placeholder="e.g. Yoti, Post Office" errorMessage={errors.idvtProvider?.message} />
               </div>
-              <div className="space-y-1.5">
-                <Label required>Transaction Reference</Label>
-                <Input
-                  {...register("transactionRef")}
-                  placeholder="TXN-789"
-                  errorMessage={errors.transactionRef?.message}
-                />
+              <div className="space-y-1">
+                <Label required className="text-md font-bold text-slate-800">Transaction Reference</Label>
+                <Input {...register("transactionRef")} placeholder="TXN-789" errorMessage={errors.transactionRef?.message} />
               </div>
             </div>
           )}
 
-          {/* Common Fields */}
-          <div className="border-t border-border pt-4 grid grid-cols-1 md:grid-cols-3 gap-4">
-            <div className="space-y-1.5">
-              <Label>Verification Date</Label>
-              <DatePicker
-                value={verificationDateValue}
-                onChange={(d) => setValue("verificationDate", d ? d.toISOString().substring(0, 10) : "")}
-                maxDate={new Date()}
-                placeholder="Select verification date..."
-                errorMessage={errors.verificationDate?.message}
-              />
+          <div className="border-t border-slate-100 pt-3 grid grid-cols-1 md:grid-cols-2 gap-x-4 gap-y-1">
+            <div className="space-y-1">
+              <Label className="text-md font-bold text-slate-800">Verification Date</Label>
+              <DatePicker value={verificationDateValue} onChange={(d) => setValue("verificationDate", d ? format(d, "yyyy-MM-dd") : "")} maxDate={new Date()} placeholder="Select verification date..." errorMessage={errors.verificationDate?.message} />
             </div>
-            <div className="space-y-1.5">
-              <Label>Status</Label>
-              <Select value={rtwStatus} onValueChange={(val) => setValue("rtwStatus", val)}>
-                <SelectTrigger><SelectValue /></SelectTrigger>
-                <SelectContent>
+            <div className="space-y-1">
+              <Label className="text-md font-bold text-slate-800">Status</Label>
+              <Select value={rtwStatus} onValueChange={(v) => setValue("rtwStatus", v)}>
+                <SelectTrigger className="bg-white"><SelectValue /></SelectTrigger>
+                <SelectContent className="bg-white">
                   <SelectItem value="Pending">Pending</SelectItem>
                   <SelectItem value="Verified">Verified</SelectItem>
                   <SelectItem value="Expired">Expired</SelectItem>
@@ -338,14 +234,17 @@ export function RtwVerificationForm({
                 </SelectContent>
               </Select>
             </div>
-            <div className="space-y-1.5">
-              <Label>Work Restrictions</Label>
-              <Input {...register("workRestrictions")} placeholder="e.g. Max 20hrs/week" errorMessage={errors.workRestrictions?.message} />
+            <div className="space-y-1">
+              <Label className="text-md font-bold text-slate-800">Visa Weekly Hour Cap (Optional)</Label>
+              <Input type="number" step="0.5" min={0} max={168} {...register("maxHoursPerWeek")} placeholder="e.g. 20 (Student Visa cap)" errorMessage={errors.maxHoursPerWeek?.message} />
+            </div>
+            <div className="space-y-1">
+              <Label className="text-md font-bold text-slate-800">Work Restrictions</Label>
+              <Input {...register("workRestrictions")} placeholder="e.g. Term-time max 20hrs/week" errorMessage={errors.workRestrictions?.message} />
             </div>
           </div>
 
-          {/* Document Upload */}
-          <div className="border-t border-border pt-4">
+          <div className="border-t border-slate-100 pt-3">
             <FileUploadField
               label="Supporting Document"
               existingUrl={existing?.documentUrl}
@@ -356,14 +255,12 @@ export function RtwVerificationForm({
             />
           </div>
 
-          <DialogFooter>
+          <DialogFooter className="gap-2">
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={isPending}>
               Cancel
             </Button>
-            <Button type="submit" disabled={isPending}>
-              {isPending
-                ? (documentFile ? "Uploading & Saving..." : "Saving...")
-                : "Save Verification"}
+            <Button type="submit" size="lg" variant="primary" disabled={isPending}>
+              {isPending ? "Saving..." : "Save Verification"}
             </Button>
           </DialogFooter>
         </form>

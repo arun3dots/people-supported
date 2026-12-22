@@ -7,11 +7,14 @@ import {
   MODULE_CONFIG,
   GRANULAR_ACTIONS,
   ALL_GRANULAR_ACTION_IDS,
+  ROTA_PERMISSION_OPTIONS,
+  ALL_ROTA_ACTION_IDS,
 } from "./AddRoleStep2";
 import { cn } from "@repo/ui/lib/utils";
+import type { RoleDialogFormValues } from "./role-permissions.util";
 
 interface AddRoleStep3Props {
-  form: UseFormReturn<any>;
+  form: UseFormReturn<RoleDialogFormValues>;
 }
 
 export { GRANULAR_ACTIONS };
@@ -57,8 +60,15 @@ export function AddRoleStep3({ form }: AddRoleStep3Props) {
   const activeModLabel =
     MODULE_CONFIG.find((m) => m.id === selectedModule)?.label || "Module";
 
-  // When a module has Full Access or isn't explicitly customized yet, default to ALL action IDs
+  const activeOptions =
+    selectedModule === "rota" ? ROTA_PERMISSION_OPTIONS : GRANULAR_ACTIONS;
+  const allIdsForSelected =
+    selectedModule === "rota" ? ALL_ROTA_ACTION_IDS : ALL_GRANULAR_ACTION_IDS;
+
+  // When a module has Full Access or isn't explicitly customized yet, default to all action IDs
   const getModuleActions = (modId: string): string[] => {
+    const fullIds =
+      modId === "rota" ? ALL_ROTA_ACTION_IDS : ALL_GRANULAR_ACTION_IDS;
     if (granularPermissions[modId] !== undefined) {
       return granularPermissions[modId];
     }
@@ -66,33 +76,27 @@ export function AddRoleStep3({ form }: AddRoleStep3Props) {
     if (level === "No Access") {
       return [];
     }
-    return [...ALL_GRANULAR_ACTION_IDS];
+    return [...fullIds];
   };
 
   const currentActions = getModuleActions(selectedModule);
   const isAllSelected =
-    ALL_GRANULAR_ACTION_IDS.length > 0 &&
-    ALL_GRANULAR_ACTION_IDS.every((id) => currentActions.includes(id));
+    allIdsForSelected.length > 0 &&
+    allIdsForSelected.every((id) => currentActions.includes(id));
 
   const toggleAction = (modId: string, actionId: string) => {
     const current = getModuleActions(modId);
     let updated: string[];
     if (modId === "rota") {
-      if (actionId === "view" && current.includes("view")) {
+      if (actionId === "read" && current.includes("read")) {
         updated = [];
       } else if (current.includes(actionId)) {
         updated = current.filter((a: string) => a !== actionId);
       } else {
-        const dependentActions =
-          actionId === "create" ||
-          actionId === "edit" ||
-          actionId === "delete" ||
-          actionId === "publish" ||
-          actionId === "archive" ||
-          actionId === "export";
-        updated = dependentActions
-          ? [...new Set([...current, "view", actionId])]
-          : [...current, actionId];
+        updated =
+          actionId !== "read"
+            ? [...new Set([...current, "read", actionId])]
+            : [...current, "read"];
       }
     } else {
       updated = current.includes(actionId)
@@ -100,21 +104,27 @@ export function AddRoleStep3({ form }: AddRoleStep3Props) {
         : [...current, actionId];
     }
     setValue(`granularPermissions.${modId}`, updated);
+    const fullIds =
+      modId === "rota" ? ALL_ROTA_ACTION_IDS : ALL_GRANULAR_ACTION_IDS;
     if (updated.length === 0) {
       setValue(`moduleLevels.${modId}`, "No Access");
-    } else if (modId === "rota") {
+    } else if (fullIds.every((id) => updated.includes(id))) {
+      setValue(`moduleLevels.${modId}`, "Full Access");
+    } else {
       setValue(`moduleLevels.${modId}`, "Custom Access");
     }
+    form.clearErrors("root.permissions");
   };
 
   const toggleSelectAll = () => {
     if (isAllSelected) {
       setValue(`granularPermissions.${selectedModule}`, []);
+      setValue(`moduleLevels.${selectedModule}`, "No Access");
     } else {
-      setValue(`granularPermissions.${selectedModule}`, [
-        ...ALL_GRANULAR_ACTION_IDS,
-      ]);
+      setValue(`granularPermissions.${selectedModule}`, [...allIdsForSelected]);
+      setValue(`moduleLevels.${selectedModule}`, "Full Access");
     }
+    form.clearErrors("root.permissions");
   };
 
   return (
@@ -171,7 +181,7 @@ export function AddRoleStep3({ form }: AddRoleStep3Props) {
           {/* Header with Select All toggle */}
           <div className="flex items-center justify-between w-full px-[10px] pb-1.5 mb-1 border-b border-[#BCD3CD]/40">
             <span className="text-md font-medium text-[#5D5D5D]">
-              Permissions ({currentActions.length}/{ALL_GRANULAR_ACTION_IDS.length})
+              Permissions ({currentActions.length}/{allIdsForSelected.length})
             </span>
             <button
               type="button"
@@ -184,9 +194,12 @@ export function AddRoleStep3({ form }: AddRoleStep3Props) {
           </div>
 
           <div className="flex flex-col w-full gap-0">
-            {GRANULAR_ACTIONS.map((act, index) => {
+            {activeOptions.map((act, index) => {
               const isChecked = currentActions.includes(act.id);
-              const label = getActionLabel(act.id, selectedModule);
+              const label =
+                selectedModule === "rota"
+                  ? act.label
+                  : getActionLabel(act.id, selectedModule);
 
               return (
                 <React.Fragment key={act.id}>
@@ -216,7 +229,7 @@ export function AddRoleStep3({ form }: AddRoleStep3Props) {
                   </div>
 
                   {/* Partial Divider Line */}
-                  {index < GRANULAR_ACTIONS.length - 1 && (
+                  {index < activeOptions.length - 1 && (
                     <div className="w-[171px] border-b border-[#BCD3CD]/40 border-[0.2px] my-0 ml-[10px] self-start" />
                   )}
                 </React.Fragment>

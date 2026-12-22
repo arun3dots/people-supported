@@ -1,26 +1,22 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 import { usePathname } from "next/navigation";
-import { MailWarning, Mail, LogOut, Loader2, CheckCircle2 } from "lucide-react";
+import { MailWarning, LogOut } from "lucide-react";
 import { Button } from "@repo/ui/components/ui";
 import { useAuth } from "../context/AuthContext";
-import { makeAPICall } from "../api";
-import { RESEND_VERIFICATION } from "@repo/endpoints";
 
-/** Same exempt routes as the payment overlay (auth/payment pages). */
 const OVERLAY_EXEMPT_PREFIXES = [
   "/pay",
   "/billing",
   "/onboarding",
   "/login",
   "/verify",
+  "/verify-invitation",
 ];
 
 /**
- * Full-screen gate for logged-in users whose email isn't verified yet. They can
- * resend the verification email or log out — nothing else. Polls /auth/me so the
- * gate lifts automatically once they click the link in their inbox.
+ * Full-screen gate for users whose email isn't verified yet.
  */
 export function EmailVerificationOverlay() {
   const { user, loading, logout, refreshUser } = useAuth();
@@ -36,11 +32,6 @@ export function EmailVerificationOverlay() {
     !!user?.tenantId &&
     user.emailVerified === false;
 
-  const [sending, setSending] = useState(false);
-  const [sent, setSent] = useState(false);
-  const [error, setError] = useState("");
-
-  // Poll for verification completed in another tab/inbox.
   useEffect(() => {
     if (!gated) return;
     const id = setInterval(() => void refreshUser(), 8000);
@@ -48,19 +39,6 @@ export function EmailVerificationOverlay() {
   }, [gated, refreshUser]);
 
   if (!gated) return null;
-
-  const resend = async () => {
-    setSending(true);
-    setError("");
-    try {
-      await makeAPICall(RESEND_VERIFICATION);
-      setSent(true);
-    } catch (e: unknown) {
-      setError((e as { message?: string })?.message ?? "Failed to send email");
-    } finally {
-      setSending(false);
-    }
-  };
 
   return (
     <div className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-900/80 backdrop-blur-sm p-4">
@@ -71,36 +49,13 @@ export function EmailVerificationOverlay() {
         <h2 className="text-2xl font-bold tracking-tight text-foreground">
           Verify your email
         </h2>
-        <p className="mt-3 text-ms text-muted-foreground">
+        <p className="mt-3 text-md text-muted-foreground">
           Your email{user?.email ? ` (${user.email})` : ""} isn&apos;t verified
-          yet. Please verify it to access your account. Check your inbox for the
-          verification link.
+          yet. Please open the verification link sent to your inbox, or contact
+          your administrator.
         </p>
 
-        {sent && (
-          <div className="mt-4 flex items-center justify-center gap-2 text-md font-medium text-green-600">
-            <CheckCircle2 className="h-4 w-4" />
-            Verification email sent — check your inbox.
-          </div>
-        )}
-        {error && (
-          <p className="mt-4 text-md font-medium text-red-600">{error}</p>
-        )}
-
         <div className="mt-8 flex flex-col gap-3">
-          <Button
-            size="lg"
-            className="w-full gap-2"
-            onClick={resend}
-            disabled={sending}
-          >
-            {sending ? (
-              <Loader2 className="h-5 w-5 animate-spin" />
-            ) : (
-              <Mail className="h-5 w-5" />
-            )}
-            Resend verification email
-          </Button>
           <Button
             size="lg"
             variant="outline"

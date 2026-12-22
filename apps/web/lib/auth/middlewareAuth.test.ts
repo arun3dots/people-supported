@@ -17,7 +17,6 @@ describe("web auth middleware helpers", () => {
 
   beforeEach(() => {
     process.env = { ...originalEnv };
-    process.env.JWT_SECRET = "0123456789abcdef0123456789abcdef";
   });
 
   afterEach(() => {
@@ -25,7 +24,7 @@ describe("web auth middleware helpers", () => {
     vi.restoreAllMocks();
   });
 
-  it("prefers valid RS256 Cognito cookie over stale HS256 cookie", async () => {
+  it("ignores non-RS256 cookies and accepts valid RS256 Cognito cookie", async () => {
     const { privateKey, publicKey } = await generateKeyPair("RS256", {
       extractable: true,
     });
@@ -42,7 +41,7 @@ describe("web auth middleware helpers", () => {
       .setExpirationTime("1h")
       .sign({
         kty: "oct",
-        k: Buffer.from(process.env.JWT_SECRET!).toString("base64url"),
+        k: Buffer.from("0123456789abcdef0123456789abcdef").toString("base64url"),
       });
 
     const cognitoToken = await new SignJWT({
@@ -69,28 +68,33 @@ describe("web auth middleware helpers", () => {
     expect(result.verified?.payload.roleName).toBe("Admin");
   });
 
-  it("flags expired tokens and rejects RS256 when Cognito is disabled", async () => {
+  it("flags expired RS256 tokens and rejects RS256 when Cognito is disabled", async () => {
     const { privateKey, publicKey } = await generateKeyPair("RS256", {
       extractable: true,
     });
     const spki = await exportSPKI(publicKey);
+    process.env.COGNITO_AUTH_ENABLED = "true";
+    process.env.COGNITO_APP_PUBLIC_KEY_B64 = Buffer.from(spki).toString("base64");
 
-    const expiredHs256 = await new SignJWT({ sub: "user-1", roleName: "Admin" })
-      .setProtectedHeader({ alg: "HS256" })
+    const expiredRs256 = await new SignJWT({
+      sid: "22222222-2222-2222-2222-222222222222",
+      mfaVerified: true,
+    })
+      .setProtectedHeader({ alg: "RS256" })
+      .setIssuer(COGNITO_APP_ISSUER)
+      .setAudience(COGNITO_APP_AUDIENCE)
+      .setSubject("33333333-3333-3333-3333-333333333333")
       .setExpirationTime(Math.floor(Date.now() / 1000) - 60)
-      .sign({
-        kty: "oct",
-        k: Buffer.from(process.env.JWT_SECRET!).toString("base64url"),
-      });
+      .sign(privateKey);
 
-    const expiredResult = await verifyAppTokenCandidates([expiredHs256]);
+    const expiredResult = await verifyAppTokenCandidates([expiredRs256]);
     expect(expiredResult.verified).toBeNull();
     expect(expiredResult.hadExpired).toBe(true);
 
     process.env.COGNITO_AUTH_ENABLED = "false";
-    process.env.COGNITO_APP_PUBLIC_KEY_B64 = Buffer.from(spki).toString("base64");
-    const rs256 = await new SignJWT({
+    const validRs256 = await new SignJWT({
       sid: "22222222-2222-2222-2222-222222222222",
+      mfaVerified: true,
     })
       .setProtectedHeader({ alg: "RS256" })
       .setIssuer(COGNITO_APP_ISSUER)
@@ -99,7 +103,7 @@ describe("web auth middleware helpers", () => {
       .setExpirationTime("1h")
       .sign(privateKey);
 
-    const disabledResult = await verifyAppTokenCandidates([rs256]);
+    const disabledResult = await verifyAppTokenCandidates([validRs256]);
     expect(disabledResult.verified).toBeNull();
   });
 
@@ -124,13 +128,13 @@ describe("web auth middleware helpers", () => {
       }),
     );
 
-    const mfaFetch = vi.fn().mockResolvedValue(
-      new Response(JSON.stringify({ code: "MFA_REQUIRED" }), { status: 403 }),
+    const unauthorizedFetch = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ code: "UNAUTHORIZED" }), { status: 401 }),
     );
-    expect(await verifyLiveSession("tok-2", mfaFetch)).toEqual({
+    expect(await verifyLiveSession("tok-2", unauthorizedFetch)).toEqual({
       ok: false,
-      status: 403,
-      code: "MFA_REQUIRED",
+      status: 401,
+      code: "UNAUTHORIZED",
     });
   });
 
@@ -172,7 +176,7 @@ describe("web auth middleware helpers", () => {
     expect(resolveSafeNextPath("/login")).toBeNull();
   });
 
-  it("blocks RS256->HS256 downgrade, skips forged RS256 duplicates, requires mfaVerified=true, and fails closed", async () => {
+  it("rejects HS256 tokens, forged RS256 duplicates, missing mfaVerified, and malformed /auth/me payloads", async () => {
     const { privateKey, publicKey } = await generateKeyPair("RS256", {
       extractable: true,
     });
@@ -192,26 +196,10 @@ describe("web auth middleware helpers", () => {
       .setExpirationTime("1h")
       .sign({
         kty: "oct",
-        k: Buffer.from(process.env.JWT_SECRET!).toString("base64url"),
+        k: Buffer.from("0123456789abcdef0123456789abcdef").toString("base64url"),
       });
 
-    const expiredRs256 = await new SignJWT({
-      sid: "22222222-2222-2222-2222-222222222222",
-      mfaVerified: true,
-    })
-      .setProtectedHeader({ alg: "RS256" })
-      .setIssuer(COGNITO_APP_ISSUER)
-      .setAudience(COGNITO_APP_AUDIENCE)
-      .setSubject("33333333-3333-3333-3333-333333333333")
-      .setExpirationTime(Math.floor(Date.now() / 1000) - 60)
-      .sign(privateKey);
-
-    const downgradeAttempt = await verifyAppTokenCandidates([
-      validHs256,
-      expiredRs256,
-    ]);
-    expect(downgradeAttempt.verified).toBeNull();
-    expect(downgradeAttempt.hadExpired).toBe(true);
+    expect((await verifyAppTokenCandidates([validHs256])).verified).toBeNull();
 
     const missingMfaRs256 = await new SignJWT({
       sid: "22222222-2222-2222-2222-222222222222",
@@ -246,9 +234,6 @@ describe("web auth middleware helpers", () => {
       .sign(forgedPrivate);
     const duplicate = await verifyAppTokenCandidates([validRs256, forgedRs256]);
     expect(duplicate.verified?.token).toBe(validRs256);
-
-    process.env.LEGACY_AUTH_ENABLED = "false";
-    expect((await verifyAppTokenCandidates([validHs256])).verified).toBeNull();
 
     const malformed = vi
       .fn()

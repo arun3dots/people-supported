@@ -31,6 +31,22 @@ export class CreateWingDto implements Schema.CreateWingDTO {
     required: false,
   })
   status?: string;
+
+  @ApiProperty({
+    example: 'NursingCare',
+    enum: ['SupportedLiving', 'ResidentialCare', 'NursingCare'],
+    required: false,
+  })
+  careSettingOverride?: Schema.WingCareSettingDTO | null;
+
+  @ApiProperty({ example: 53.4808, required: false })
+  latitude?: number | null;
+
+  @ApiProperty({ example: -2.2426, required: false })
+  longitude?: number | null;
+
+  @ApiProperty({ example: 150, required: false })
+  geofenceRadiusMeters?: number | null;
 }
 
 export class UpdateWingDto implements Schema.UpdateWingDTO {
@@ -51,6 +67,22 @@ export class UpdateWingDto implements Schema.UpdateWingDTO {
 
   @ApiProperty({ example: 'Updated notes', required: false })
   notes?: string;
+
+  @ApiProperty({
+    example: 'NursingCare',
+    enum: ['SupportedLiving', 'ResidentialCare', 'NursingCare'],
+    required: false,
+  })
+  careSettingOverride?: Schema.WingCareSettingDTO | null;
+
+  @ApiProperty({ example: 53.4808, required: false })
+  latitude?: number | null;
+
+  @ApiProperty({ example: -2.2426, required: false })
+  longitude?: number | null;
+
+  @ApiProperty({ example: 150, required: false })
+  geofenceRadiusMeters?: number | null;
 }
 
 export class CreateRoomDto implements Schema.CreateRoomDTO {

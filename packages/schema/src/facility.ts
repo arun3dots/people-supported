@@ -1,6 +1,21 @@
 import { z } from "zod";
 import { paginationQuerySchema } from "./common/pagination";
 
+export const careSettingEnum = z.enum([
+  "SupportedLiving",
+  "ResidentialCare",
+  "NursingCare",
+  "DualRegistered",
+]);
+export type CareSettingDTO = z.infer<typeof careSettingEnum>;
+
+export const wingCareSettingEnum = z.enum([
+  "SupportedLiving",
+  "ResidentialCare",
+  "NursingCare",
+]);
+export type WingCareSettingDTO = z.infer<typeof wingCareSettingEnum>;
+
 export const createBranchSchema = z.object({
   name: z.string().trim().min(2, "Branch name must be at least 2 characters"),
   code: z.string().optional(),
@@ -8,6 +23,10 @@ export const createBranchSchema = z.object({
   addressLine2: z.string().optional(),
   city: z.string().optional(),
   postcode: z.string().optional(),
+  careSetting: careSettingEnum.optional().nullable(),
+  latitude: z.number().min(-90).max(90).optional().nullable(),
+  longitude: z.number().min(-180).max(180).optional().nullable(),
+  geofenceRadiusMeters: z.number().int().min(10).max(10000).optional().nullable(),
   status: z.string().min(1, "Branch status is required").optional(),
 });
 
@@ -102,6 +121,10 @@ export const createPropertyWithRoomsSchema = z.object({
   primaryContact: z.string().optional(),
   notes: z.string().optional(),
   status: z.string().default("Active").optional(),
+  careSettingOverride: wingCareSettingEnum.optional().nullable(),
+  latitude: z.number().min(-90).max(90).optional().nullable(),
+  longitude: z.number().min(-180).max(180).optional().nullable(),
+  geofenceRadiusMeters: z.number().int().min(10).max(10000).optional().nullable(),
   propertyDetails: propertyDetailsSchema.optional(),
   rooms: z.array(propertyRoomDraftSchema).optional(),
 });
@@ -123,6 +146,10 @@ export const createWingSchema = z.object({
   primaryContact: z.string().optional(),
   notes: z.string().optional(),
   status: z.string().min(1, "Wing status is required").optional(),
+  careSettingOverride: wingCareSettingEnum.optional().nullable(),
+  latitude: z.number().min(-90).max(90).optional().nullable(),
+  longitude: z.number().min(-180).max(180).optional().nullable(),
+  geofenceRadiusMeters: z.number().int().min(10).max(10000).optional().nullable(),
   propertyDetails: propertyDetailsSchema.optional(),
 });
 

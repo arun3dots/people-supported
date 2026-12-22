@@ -67,6 +67,8 @@ export class CognitoSessions {
       authenticatedAt: Date;
       refreshToken: string;
       mfaVerified: boolean;
+      email?: string;
+      emailVerified?: boolean;
     },
     options?: { app?: CognitoAppKey; requireSuperAdmin?: boolean },
   ) {

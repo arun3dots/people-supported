@@ -4,10 +4,18 @@ import { FileText, KeyRound, SlidersHorizontal, Ban } from "lucide-react";
 import { Input } from "@repo/ui/components/ui/Input";
 import { UseFormReturn } from "react-hook-form";
 import { cn } from "@repo/ui/lib/utils";
-import { MODULE_CONFIG, ALL_GRANULAR_ACTION_IDS } from "./AddRoleStep2";
+import {
+  MODULE_CONFIG,
+  ALL_GRANULAR_ACTION_IDS,
+  ALL_ROTA_ACTION_IDS,
+} from "./AddRoleStep2";
+import type {
+  AccessLevelLabel,
+  RoleDialogFormValues,
+} from "./role-permissions.util";
 
 interface AddRoleStep1Props {
-  form: UseFormReturn<any>;
+  form: UseFormReturn<RoleDialogFormValues>;
 }
 
 export function AddRoleStep1({ form }: AddRoleStep1Props) {
@@ -17,13 +25,16 @@ export function AddRoleStep1({ form }: AddRoleStep1Props) {
   const handleSelectAccessPreset = (presetId: string) => {
     setValue("accessType", presetId);
 
-    const updatedLevels: Record<string, string> = {};
+    const updatedLevels: Record<string, AccessLevelLabel> = {};
     const updatedGranular: Record<string, string[]> = {};
 
     if (presetId === "Full Access") {
       MODULE_CONFIG.forEach((m) => {
         updatedLevels[m.id] = "Full Access";
-        updatedGranular[m.id] = [...ALL_GRANULAR_ACTION_IDS];
+        updatedGranular[m.id] =
+          m.id === "rota"
+            ? [...ALL_ROTA_ACTION_IDS]
+            : [...ALL_GRANULAR_ACTION_IDS];
       });
     } else if (presetId === "Audit Access") {
       MODULE_CONFIG.forEach((m) => {
@@ -33,7 +44,8 @@ export function AddRoleStep1({ form }: AddRoleStep1Props) {
     } else if (presetId === "Custom Access") {
       MODULE_CONFIG.forEach((m, idx) => {
         updatedLevels[m.id] = idx < 3 ? "Custom Access" : "Full Access";
-        updatedGranular[m.id] = [...ALL_GRANULAR_ACTION_IDS];
+        updatedGranular[m.id] =
+          m.id === "rota" ? ["read"] : [...ALL_GRANULAR_ACTION_IDS];
       });
     }
     setValue("moduleLevels", updatedLevels);

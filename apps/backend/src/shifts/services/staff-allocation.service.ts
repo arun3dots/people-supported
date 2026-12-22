@@ -1,17 +1,27 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import { prisma } from '@repo/db';
 import type {
   PropertyAllocationSummaryDTO,
   StaffAllocationItemDTO,
   StaffAllocationResponseDTO,
 } from '@repo/schema';
-import { getStaffOnLeaveIds } from '../../staff/staff-leave.util';
+import {
+  calculateShiftDurationBreakdown,
+  getUkWeekBounds,
+  isWorkingShift,
+} from '@repo/rota-engine';
+import { RotaReadFacade } from '../../rota-read/rota-read.facade';
 
 @Injectable()
 export class StaffAllocationService {
+  constructor(
+    @Optional()
+    private readonly rotaRead: RotaReadFacade = new RotaReadFacade(),
+  ) {}
+
   /**
-   * Computes tenant/branch staff allocation metrics, per-staff scheduled workload,
-   * leave availability, and per-property coverage using existing tables only.
+   * Computes branch-scoped staff allocation metrics, waking vs sleep-in workload,
+   * unified leave availability, and property/wing coverage.
    */
   async getAllocationOverview(
     tenantId: string,
@@ -20,18 +30,19 @@ export class StaffAllocationService {
     to?: Date,
     wingId?: string,
   ): Promise<StaffAllocationResponseDTO> {
-    const windowStart = from ?? this.getDefaultWeekStart();
-    const windowEnd = to ?? this.getDefaultWeekEnd(windowStart);
+    const defaultWeek = getUkWeekBounds(new Date());
+    const windowStart = from ?? defaultWeek.start;
+    const windowEnd = to ?? defaultWeek.end;
 
-    const [branches, wings, staffUsers, shifts, activeResidents] =
+    const [schemesCount, wings, staffUsers, shifts, activeResidents] =
       await Promise.all([
-        prisma.branch.findMany({
-          where: { tenantId, deletedAt: null },
-          select: { id: true, name: true },
+        prisma.scheme.count({
+          where: { tenantId, branchId, deletedAt: null },
         }),
         prisma.wing.findMany({
           where: {
-            branch: { tenantId, deletedAt: null },
+            tenantId,
+            branchId,
             deletedAt: null,
             ...(wingId ? { id: wingId } : {}),
           },
@@ -62,7 +73,7 @@ export class StaffAllocationService {
             },
             role: { select: { name: true } },
             assignedWings: {
-              where: { deletedAt: null },
+              where: { branchId, deletedAt: null },
               select: {
                 id: true,
                 name: true,
@@ -71,7 +82,7 @@ export class StaffAllocationService {
               },
             },
             assignedResidents: {
-              where: { deletedAt: null, status: 'Active' },
+              where: { branchId, deletedAt: null, status: 'Active' },
               select: { id: true },
             },
           },
@@ -80,6 +91,7 @@ export class StaffAllocationService {
         prisma.shift.findMany({
           where: {
             tenantId,
+            branchId,
             deletedAt: null,
             status: { not: 'Cancelled' },
             startTime: { lte: windowEnd },
@@ -93,13 +105,18 @@ export class StaffAllocationService {
             startTime: true,
             endTime: true,
             careType: true,
+            shiftCategory: true,
+            breakDurationMinutes: true,
+            isBreakPaid: true,
+            isSleepIn: true,
             assignments: {
+              where: { deletedAt: null },
               select: { userId: true, assignedResidentIds: true },
             },
           },
         }),
         prisma.resident.findMany({
-          where: { tenantId, deletedAt: null, status: 'Active' },
+          where: { tenantId, branchId, deletedAt: null, status: 'Active' },
           select: {
             id: true,
             bed: { select: { room: { select: { wingId: true } } } },
@@ -107,13 +124,18 @@ export class StaffAllocationService {
         }),
       ]);
 
-    const onLeaveIds = await getStaffOnLeaveIds(staffUsers, branchId);
+    const onLeaveIds = await this.rotaRead.getStaffOnLeaveIds(
+      tenantId,
+      staffUsers.map((u) => u.id),
+      new Date(),
+      branchId,
+    );
 
     const shiftsByUserId = new Map<
       string,
       {
         count: number;
-        hours: number;
+        wakingHours: number;
         residentIds: Set<string>;
         propertyNames: Set<string>;
         sharedHours: number;
@@ -125,13 +147,23 @@ export class StaffAllocationService {
     >();
     const shiftsCountByWingId = new Map<string, number>();
     let unfilledShiftsCount = 0;
-    let totalScheduledHours = 0;
+    let totalScheduledWakingHours = 0;
 
     for (const shift of shifts) {
-      const durationHours = Math.max(
-        0,
-        (shift.endTime.getTime() - shift.startTime.getTime()) / 3_600_000,
-      );
+      if (!isWorkingShift(shift.shiftCategory, shift.careType)) continue;
+
+      const isSleepIn =
+        shift.isSleepIn ||
+        shift.shiftCategory === 'SleepIn' ||
+        Boolean(shift.careType?.toLowerCase().includes('sleep'));
+      const breakdown = calculateShiftDurationBreakdown({
+        startTime: shift.startTime,
+        endTime: shift.endTime,
+        breakDurationMinutes: shift.breakDurationMinutes,
+        isBreakPaid: shift.isBreakPaid,
+        isSleepIn,
+      });
+
       if (shift.wingId) {
         shiftsCountByWingId.set(
           shift.wingId,
@@ -142,14 +174,17 @@ export class StaffAllocationService {
         unfilledShiftsCount += 1;
         continue;
       }
-      if (shift.careType !== 'Off / Rest Day') {
-        totalScheduledHours += durationHours;
+
+      // Separate sleep-in flat nights from waking scheduled hours
+      if (!isSleepIn) {
+        totalScheduledWakingHours +=
+          breakdown.wakingHours * shift.assignments.length;
       }
-      const careLower = (shift.careType ?? '').toLowerCase();
+
       for (const assignment of shift.assignments) {
         const entry = shiftsByUserId.get(assignment.userId) ?? {
           count: 0,
-          hours: 0,
+          wakingHours: 0,
           residentIds: new Set<string>(),
           propertyNames: new Set<string>(),
           sharedHours: 0,
@@ -158,26 +193,30 @@ export class StaffAllocationService {
           sleepInHours: 0,
           wakingNightHours: 0,
         };
-        if (shift.wing?.name) {
-          entry.propertyNames.add(shift.wing.name);
-        }
-        if (shift.careType !== 'Off / Rest Day') {
-          entry.count += 1;
-          entry.hours += durationHours;
-          if (careLower.includes('2:1')) entry.twoToOneHours += durationHours;
-          else if (careLower.includes('1:1'))
-            entry.oneToOneHours += durationHours;
-          else if (careLower.includes('sleep'))
-            entry.sleepInHours += durationHours;
-          else if (
+        if (shift.wing?.name) entry.propertyNames.add(shift.wing.name);
+
+        entry.count += 1;
+        if (isSleepIn) {
+          entry.sleepInHours += breakdown.grossHours;
+        } else {
+          entry.wakingHours += breakdown.wakingHours;
+          const cat = shift.shiftCategory;
+          const careLower = (shift.careType ?? '').toLowerCase();
+          if (cat === 'TwoToOne' || careLower.includes('2:1')) {
+            entry.twoToOneHours += breakdown.wakingHours;
+          } else if (cat === 'OneToOne' || careLower.includes('1:1')) {
+            entry.oneToOneHours += breakdown.wakingHours;
+          } else if (
+            cat === 'WakingNight' ||
             careLower.includes('waking') ||
             careLower.includes('night')
           ) {
-            entry.wakingNightHours += durationHours;
+            entry.wakingNightHours += breakdown.wakingHours;
           } else {
-            entry.sharedHours += durationHours;
+            entry.sharedHours += breakdown.wakingHours;
           }
         }
+
         for (const rId of assignment.assignedResidentIds) {
           entry.residentIds.add(rId);
         }
@@ -185,9 +224,11 @@ export class StaffAllocationService {
       }
     }
 
+    const round1 = (v: number): number => Math.round(v * 10) / 10;
+
     const staffItems: StaffAllocationItemDTO[] = staffUsers.map((user) => {
       const workload = shiftsByUserId.get(user.id);
-      const scheduledHours = Math.round((workload?.hours ?? 0) * 10) / 10;
+      const scheduledHours = round1(workload?.wakingHours ?? 0);
       const contracted = user.profile?.contractedHoursPerWeek ?? 37.5;
       const contractType = user.profile?.contractType ?? null;
       const utilizationPercent =
@@ -209,15 +250,12 @@ export class StaffAllocationService {
         ...user.assignedResidents.map((r) => r.id),
         ...(workload ? Array.from(workload.residentIds) : []),
       ]);
-
       const uniquePropertyNames = Array.from(
         new Set<string>([
           ...user.assignedWings.map((w) => w.name),
           ...(workload ? Array.from(workload.propertyNames) : []),
         ]),
       );
-
-      const round1 = (v: number): number => Math.round(v * 10) / 10;
 
       return {
         id: user.id,
@@ -284,46 +322,24 @@ export class StaffAllocationService {
       };
     });
 
-    const coveredProperties = propertySummaries.filter(
-      (p) => p.isCovered,
-    ).length;
-    const assignedStaffCount = staffItems.filter(
-      (s) => s.assignedWings.length > 0 || s.scheduledShiftsCount > 0,
-    ).length;
-
     return {
       summary: {
         totalStaff: staffItems.length,
-        assignedStaffCount,
+        assignedStaffCount: staffItems.filter(
+          (s) => s.assignedWings.length > 0 || s.scheduledShiftsCount > 0,
+        ).length,
         onLeaveCount: staffItems.filter((s) => s.isOnLeave).length,
         availableStaffCount: staffItems.filter(
           (s) => s.isActive && !s.isOnLeave,
         ).length,
-        activeSchemes: branches.length,
+        activeSchemes: schemesCount,
         totalProperties: propertySummaries.length,
-        coveredProperties,
+        coveredProperties: propertySummaries.filter((p) => p.isCovered).length,
         unfilledShiftsCount,
-        totalScheduledHours: Math.round(totalScheduledHours * 10) / 10,
+        totalScheduledHours: round1(totalScheduledWakingHours),
       },
       staff: staffItems,
       properties: propertySummaries,
     };
-  }
-
-  private getDefaultWeekStart(): Date {
-    const now = new Date();
-    const day = now.getUTCDay();
-    const diff = day === 0 ? -6 : 1 - day;
-    const start = new Date(now);
-    start.setUTCDate(now.getUTCDate() + diff);
-    start.setUTCHours(0, 0, 0, 0);
-    return start;
-  }
-
-  private getDefaultWeekEnd(weekStart: Date): Date {
-    const end = new Date(weekStart);
-    end.setUTCDate(weekStart.getUTCDate() + 6);
-    end.setUTCHours(23, 59, 59, 999);
-    return end;
   }
 }

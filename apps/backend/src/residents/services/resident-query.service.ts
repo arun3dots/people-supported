@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { prisma, Resident } from '@repo/db';
 import {
   ResidentListQueryDTO,
@@ -13,10 +13,15 @@ import {
 import { safeDecryptStr } from '../../common/utils/crypto.util';
 import type { ActorContext } from '../../common/interfaces/actor.interface';
 import { AuditService } from '../../audit/audit.service';
+import { RotaReadFacade } from '../../rota-read/rota-read.facade';
 
 @Injectable()
 export class ResidentQueryService {
-  constructor(private readonly auditService: AuditService) {}
+  constructor(
+    private readonly auditService: AuditService,
+    @Optional()
+    private readonly rotaRead: RotaReadFacade = new RotaReadFacade(),
+  ) {}
 
   public decryptResidentFields<
     T extends {
@@ -45,71 +50,6 @@ export class ResidentQueryService {
     } as unknown as T;
   }
 
-  private async findCarerShift(
-    tenantId: string,
-    effectiveUserId?: string,
-    shiftId?: string,
-  ) {
-    if (shiftId && shiftId !== 'active') {
-      return prisma.shift.findFirst({
-        where: { id: shiftId, tenantId, deletedAt: null },
-        include: { assignments: true },
-      });
-    }
-    if (!effectiveUserId) {
-      return null;
-    }
-    const now = new Date();
-    const startOfToday = new Date(
-      now.getFullYear(),
-      now.getMonth(),
-      now.getDate(),
-      0,
-      0,
-      0,
-      0,
-    );
-    const endOfToday = new Date(
-      now.getFullYear(),
-      now.getMonth(),
-      now.getDate(),
-      23,
-      59,
-      59,
-      999,
-    );
-    const baseWhere = {
-      tenantId,
-      deletedAt: null,
-      assignments: { some: { userId: effectiveUserId } },
-    };
-
-    return (
-      (await prisma.shift.findFirst({
-        where: { ...baseWhere, startTime: { lte: now }, endTime: { gte: now } },
-        include: { assignments: true },
-      })) ||
-      (await prisma.shift.findFirst({
-        where: {
-          ...baseWhere,
-          startTime: { gte: startOfToday, lte: endOfToday },
-        },
-        include: { assignments: true },
-        orderBy: { startTime: 'asc' },
-      })) ||
-      (await prisma.shift.findFirst({
-        where: { ...baseWhere, startTime: { gt: now } },
-        include: { assignments: true },
-        orderBy: { startTime: 'asc' },
-      })) ||
-      (await prisma.shift.findFirst({
-        where: baseWhere,
-        include: { assignments: true },
-        orderBy: { startTime: 'desc' },
-      }))
-    );
-  }
-
   async findAll(
     tenantId: string,
     userId?: string,
@@ -128,76 +68,37 @@ export class ResidentQueryService {
     );
 
     if (requireAssignedOnly) {
-      let user = userId
-        ? await prisma.user.findUnique({ where: { id: userId } })
-        : null;
-      if (!user && userId) {
-        user =
-          (await prisma.user.findFirst({
-            where: { email: { contains: 'carer' } },
-          })) || (await prisma.user.findFirst());
-      }
-      const effectiveUserId = user?.id || userId;
-
-      const shift = await this.findCarerShift(
+      const scope = await this.rotaRead.getActiveAssignmentScopeForUser(
         tenantId,
-        effectiveUserId,
-        query.shiftId,
+        userId,
+        new Date(),
+        { shiftId: query.shiftId },
       );
-      if (!shift) {
+      if (!scope.shiftId) {
         return buildPaginatedResponse([], 0, slice);
       }
 
-      const assignedResidentIds: string[] = [];
-      const assignedRoomIds: string[] = [];
-
-      if (shift.assignments && Array.isArray(shift.assignments)) {
-        const userAssignments = effectiveUserId
-          ? shift.assignments.filter((a) => a.userId === effectiveUserId)
-          : shift.assignments;
-        const targetAssignments =
-          userAssignments.length > 0 ? userAssignments : shift.assignments;
-
-        for (const a of targetAssignments) {
-          const rawResIds = a.assignedResidentIds;
-          if (Array.isArray(rawResIds)) {
-            for (const rId of rawResIds) {
-              if (typeof rId === 'string' && rId.trim())
-                assignedResidentIds.push(rId);
-            }
-          }
-          const rawRoomIds = a.assignedRoomIds;
-          if (Array.isArray(rawRoomIds)) {
-            for (const rmId of rawRoomIds) {
-              if (typeof rmId === 'string' && rmId.trim())
-                assignedRoomIds.push(rmId);
-            }
-          }
-        }
-      }
-
-      const uniqueResidentIds = Array.from(new Set(assignedResidentIds));
-      const uniqueRoomIds = Array.from(new Set(assignedRoomIds));
       const shiftOrConditions: Array<Record<string, unknown>> = [];
-
-      if (uniqueResidentIds.length > 0) {
-        shiftOrConditions.push({ id: { in: uniqueResidentIds } });
+      if (scope.residentIds.length > 0) {
+        shiftOrConditions.push({ id: { in: scope.residentIds } });
       }
-      if (uniqueRoomIds.length > 0) {
-        shiftOrConditions.push({ bed: { roomId: { in: uniqueRoomIds } } });
+      if (scope.roomIds.length > 0) {
+        shiftOrConditions.push({ bed: { roomId: { in: scope.roomIds } } });
+      }
+      if (scope.wingIds.length > 0) {
+        shiftOrConditions.push({
+          bed: { room: { wingId: { in: scope.wingIds } } },
+        });
+      }
+
+      if (shiftOrConditions.length === 0) {
+        return buildPaginatedResponse([], 0, slice);
       }
 
       const andList =
         (whereCondition.AND as Array<Record<string, unknown>>) || [];
-      if (shiftOrConditions.length > 0) {
-        andList.push({ OR: shiftOrConditions });
-        whereCondition.AND = andList;
-      } else if (shift.wingId) {
-        andList.push({ bed: { room: { wingId: shift.wingId } } });
-        whereCondition.AND = andList;
-      } else {
-        return buildPaginatedResponse([], 0, slice);
-      }
+      andList.push({ OR: shiftOrConditions });
+      whereCondition.AND = andList;
     }
 
     if (query.branchId) whereCondition.branchId = query.branchId;

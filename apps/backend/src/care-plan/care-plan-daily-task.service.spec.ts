@@ -1,46 +1,45 @@
 import { rawPrisma } from '@repo/db';
 import { CarePlanDailyTaskService } from './care-plan-daily-task.service';
+import type { RotaReadFacade } from '../rota-read/rota-read.facade';
 
 jest.mock('@repo/db', () => ({
   rawPrisma: {
-    shiftAssignment: { findMany: jest.fn() },
-    resident: { findMany: jest.fn() },
     dailyTask: { findMany: jest.fn() },
   },
   Prisma: {},
 }));
 
 describe('CarePlanDailyTaskService.getCarerShiftTasks', () => {
-  const service = new CarePlanDailyTaskService({} as never, {} as never);
+  const getAssignedResidentIdsMock = jest.fn();
+  const mockRotaRead = {
+    getAssignedResidentIdsForUserInWindow: getAssignedResidentIdsMock,
+  } as unknown as RotaReadFacade;
+  const service = new CarePlanDailyTaskService(
+    {} as never,
+    {} as never,
+    mockRotaRead,
+  );
   const mockedPrisma = rawPrisma as unknown as {
-    shiftAssignment: { findMany: jest.Mock };
-    resident: { findMany: jest.Mock };
     dailyTask: { findMany: jest.Mock };
   };
-  const shiftAssignmentsQuery = mockedPrisma.shiftAssignment.findMany;
-  const residentQuery = mockedPrisma.resident.findMany;
   const dailyTaskQuery = mockedPrisma.dailyTask.findMany;
   const date = new Date('2026-10-30T12:00:00.000Z');
 
   beforeEach(() => {
     jest.clearAllMocks();
-    shiftAssignmentsQuery.mockResolvedValue([
-      {
-        assignedResidentIds: ['assigned-resident'],
-        assignedRoomIds: ['room-with-other-residents'],
-        shift: {
-          wingId: 'wing-with-other-residents',
-          branchId: 'branch-with-other-residents',
-        },
-      },
-    ]);
+    getAssignedResidentIdsMock.mockResolvedValue(['assigned-resident']);
     dailyTaskQuery.mockResolvedValue([]);
   });
 
-  it('limits tasks to explicitly assigned residents and tasks assigned directly to the carer', async () => {
+  it('delegates resident scope resolution to RotaReadFacade and includes direct carer tasks', async () => {
     await service.getCarerShiftTasks('tenant-1', 'carer-1', undefined, date);
 
-    expect(residentQuery).not.toHaveBeenCalled();
+    expect(getAssignedResidentIdsMock).toHaveBeenCalledWith(
+      'tenant-1',
+      'carer-1',
+      expect.any(Date),
+      expect.any(Date),
+    );
     expect(dailyTaskQuery).toHaveBeenCalledWith(
       expect.objectContaining({
         where: expect.objectContaining({
@@ -54,21 +53,11 @@ describe('CarePlanDailyTaskService.getCarerShiftTasks', () => {
     );
   });
 
-  it('does not broaden tasks to room, wing, or branch residents when no resident is explicitly assigned', async () => {
-    shiftAssignmentsQuery.mockResolvedValue([
-      {
-        assignedResidentIds: [],
-        assignedRoomIds: ['room-with-other-residents'],
-        shift: {
-          wingId: 'wing-with-other-residents',
-          branchId: 'branch-with-other-residents',
-        },
-      },
-    ]);
+  it('limits to direct staff tasks when RotaReadFacade returns no shift-assigned residents', async () => {
+    getAssignedResidentIdsMock.mockResolvedValue([]);
 
     await service.getCarerShiftTasks('tenant-1', 'carer-1', undefined, date);
 
-    expect(residentQuery).not.toHaveBeenCalled();
     expect(dailyTaskQuery).toHaveBeenCalledWith(
       expect.objectContaining({
         where: expect.objectContaining({
@@ -108,7 +97,7 @@ describe('CarePlanDailyTaskService.getCarerShiftTasks', () => {
       date,
     );
 
-    expect(shiftAssignmentsQuery).not.toHaveBeenCalled();
+    expect(getAssignedResidentIdsMock).not.toHaveBeenCalled();
     expect(dailyTaskQuery).toHaveBeenCalledWith(
       expect.objectContaining({
         where: expect.objectContaining({

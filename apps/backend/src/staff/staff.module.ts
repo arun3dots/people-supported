@@ -6,10 +6,11 @@ import { ComplianceController } from './compliance.controller';
 import { ComplianceCronService } from './compliance-cron.service';
 import { AuditModule } from '../audit/audit.module';
 import { NotificationsModule } from '../notifications/notifications.module';
+import { RotaReadModule } from '../rota-read/rota-read.module';
 import { PasswordGeneratorService } from '../common/services/password-generator.service';
 
 @Module({
-  imports: [AuditModule, NotificationsModule],
+  imports: [AuditModule, NotificationsModule, RotaReadModule],
   controllers: [StaffController, ComplianceController],
   providers: [
     StaffService,

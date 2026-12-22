@@ -26,15 +26,16 @@ import { Badge, Button, Card, Text } from "@repo/ui/components/ui";
 import { format } from "date-fns";
 
 const MODULE_LIST = [
-  { id: "dashboard", label: "Dashboard", icon: LayoutGrid },
-  { id: "staff", label: "Staff Management", icon: Users },
-  { id: "payments", label: "Finance", icon: ChartColumn },
-  { id: "residents", label: "Residents", icon: Building2 },
-  { id: "facilities", label: "Facilities", icon: ListCheck },
-  { id: "settings", label: "Settings", icon: Settings },
-  { id: "riskAssessments", label: "Risk Assessments", icon: ClipboardList },
-  { id: "reports", label: "Reports & Audit", icon: FileText },
-  { id: "system", label: "System", icon: Monitor },
+  { id: "dashboard", label: "Dashboard", icon: LayoutGrid, expectedScopes: 3 },
+  { id: "staff", label: "Staff Management", icon: Users, expectedScopes: 3 },
+  { id: "rota", label: "Rota & Staffing", icon: Calendar, expectedScopes: 8 },
+  { id: "payments", label: "Finance", icon: ChartColumn, expectedScopes: 3 },
+  { id: "residents", label: "Residents", icon: Building2, expectedScopes: 3 },
+  { id: "facilities", label: "Facilities", icon: ListCheck, expectedScopes: 3 },
+  { id: "settings", label: "Settings", icon: Settings, expectedScopes: 3 },
+  { id: "riskAssessments", label: "Risk Assessments", icon: ClipboardList, expectedScopes: 5 },
+  { id: "reports", label: "Reports & Audit", icon: FileText, expectedScopes: 3 },
+  { id: "system", label: "System", icon: Monitor, expectedScopes: 3 },
 ];
 
 interface RoleDetailPanelProps {
@@ -57,27 +58,26 @@ export function RoleDetailPanel({
 
   const permissions = (role.permissions || {}) as Record<string, Record<string, boolean>>;
 
-  const countGranted = (): number => {
-    let count = 0;
-    Object.values(permissions).forEach((mod) => {
-      if (mod?.read) count++;
-      if (mod?.write) count++;
-      if (mod?.delete) count++;
-    });
-    return count;
+  const moduleFlags = (moduleId: string): boolean[] => {
+    const p = permissions[moduleId];
+    return p ? Object.values(p).filter((v): v is boolean => typeof v === "boolean") : [];
   };
 
-  const granted = countGranted();
-  const totalPossible = MODULE_LIST.length * 3;
+  const granted = MODULE_LIST.reduce(
+    (sum, mod) => sum + moduleFlags(mod.id).filter(Boolean).length,
+    0,
+  );
+  const totalPossible = MODULE_LIST.reduce(
+    (sum, mod) => sum + Math.max(moduleFlags(mod.id).length, mod.expectedScopes),
+    0,
+  );
 
-  const hasModuleAccess = (moduleId: string): boolean => {
-    const p = permissions[moduleId];
-    return Boolean(p?.read || p?.write || p?.delete);
-  };
+  const hasModuleAccess = (moduleId: string): boolean =>
+    moduleFlags(moduleId).some(Boolean);
 
-  const hasFullAccess = (moduleId: string): boolean => {
-    const p = permissions[moduleId];
-    return Boolean(p?.read && p?.write && p?.delete);
+  const hasFullAccess = (moduleId: string, expectedScopes: number): boolean => {
+    const flags = moduleFlags(moduleId);
+    return flags.length >= expectedScopes && flags.every(Boolean);
   };
 
   return (
@@ -190,8 +190,8 @@ export function RoleDetailPanel({
         {/* Module Grid */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
           {MODULE_LIST.map((mod) => {
-            const full = hasFullAccess(mod.id);
-            const any = hasModuleAccess(mod.id);
+            const full = hasFullAccess(mod.id, mod.expectedScopes);
+            const hasAny = hasModuleAccess(mod.id);
             const IconComponent = mod.icon;
 
             return (
@@ -208,10 +208,10 @@ export function RoleDetailPanel({
 
                 <Badge
                   variant="secondary"
-                  state={full ? "success" : any ? "info" : "inactive"}
+                  state={full ? "success" : hasAny ? "info" : "inactive"}
                   className="px-2 py-0.5 text-md font-medium shadow-none"
                 >
-                  {full ? "Full Access" : any ? "Partial" : "No Access"}
+                  {full ? "Full Access" : hasAny ? "Partial" : "No Access"}
                 </Badge>
               </div>
             );

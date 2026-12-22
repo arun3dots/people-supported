@@ -23,6 +23,7 @@ import { CreateWingDTO } from "@repo/schema";
 import { Wing } from "../../../../../../../lib/types/facility";
 import { useGetWingsQuery } from "../../../../../../../lib/queries/facility/useGetWingsQuery";
 import { FacilitySuccessPrompt } from "../shared/FacilitySuccessPrompt";
+import { WingSettingGeofenceFields } from "./WingSettingGeofenceFields";
 
 interface WingDialogProps {
   isOpen: boolean;
@@ -54,6 +55,10 @@ export function WingDialog({
 }: WingDialogProps) {
   const [showSuccess, setShowSuccess] = useState(false);
   const [createdWing, setCreatedWing] = useState<{ id?: string; name: string } | null>(null);
+  const [careSettingOverride, setCareSettingOverride] = useState("");
+  const [latitude, setLatitude] = useState("");
+  const [longitude, setLongitude] = useState("");
+  const [geofenceRadiusMeters, setGeofenceRadiusMeters] = useState("");
 
   const { data: existingWings } = useGetWingsQuery(null, { enabled: isOpen });
 
@@ -79,6 +84,14 @@ export function WingDialog({
     if (isOpen) {
       setShowSuccess(false);
       setCreatedWing(null);
+      setCareSettingOverride(initialData?.careSettingOverride || "");
+      setLatitude(initialData?.latitude != null ? String(initialData.latitude) : "");
+      setLongitude(initialData?.longitude != null ? String(initialData.longitude) : "");
+      setGeofenceRadiusMeters(
+        initialData?.geofenceRadiusMeters != null
+          ? String(initialData.geofenceRadiusMeters)
+          : "",
+      );
       reset({
         name: initialData?.name || "",
         code: initialData?.code || "",
@@ -131,6 +144,14 @@ export function WingDialog({
         primaryContact: values.primaryContact || undefined,
         status: values.status,
         notes: values.notes || undefined,
+        careSettingOverride: careSettingOverride
+          ? (careSettingOverride as "SupportedLiving" | "ResidentialCare" | "NursingCare")
+          : null,
+        latitude: latitude.trim() ? Number(latitude) : null,
+        longitude: longitude.trim() ? Number(longitude) : null,
+        geofenceRadiusMeters: geofenceRadiusMeters.trim()
+          ? Number(geofenceRadiusMeters)
+          : null,
       });
 
       const resId =
@@ -153,6 +174,10 @@ export function WingDialog({
   };
 
   const handleAddAnother = () => {
+    setCareSettingOverride("");
+    setLatitude("");
+    setLongitude("");
+    setGeofenceRadiusMeters("");
     reset({
       name: "",
       code: "",
@@ -266,6 +291,17 @@ export function WingDialog({
                 />
               </div>
 
+              <WingSettingGeofenceFields
+                careSettingOverride={careSettingOverride}
+                onCareSettingOverrideChange={setCareSettingOverride}
+                latitude={latitude}
+                onLatitudeChange={setLatitude}
+                longitude={longitude}
+                onLongitudeChange={setLongitude}
+                geofenceRadiusMeters={geofenceRadiusMeters}
+                onGeofenceRadiusMetersChange={setGeofenceRadiusMeters}
+              />
+
               {/* Actions */}
               <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-100">
                 <Button
@@ -277,6 +313,7 @@ export function WingDialog({
                 </Button>
                 <Button
                   type="submit"
+                  size="lg"
                   variant="primary"
                   disabled={isLoading}
                 >

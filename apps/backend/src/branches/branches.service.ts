@@ -19,7 +19,17 @@ export class BranchesService {
   ): Promise<Branch> {
     const branch = await prisma.branch.create({
       data: {
-        ...dto,
+        name: dto.name,
+        code: dto.code ?? null,
+        addressLine1: dto.addressLine1 ?? null,
+        addressLine2: dto.addressLine2 ?? null,
+        city: dto.city ?? null,
+        postcode: dto.postcode ?? null,
+        careSetting: dto.careSetting ?? null,
+        latitude: dto.latitude ?? null,
+        longitude: dto.longitude ?? null,
+        geofenceRadiusMeters: dto.geofenceRadiusMeters ?? null,
+        status: dto.status ?? 'Active',
         tenantId,
         createdById: userId,
         updatedById: userId,
@@ -69,7 +79,25 @@ export class BranchesService {
     const branch = await prisma.branch.update({
       where: { id, tenantId },
       data: {
-        ...dto,
+        ...(dto.name !== undefined ? { name: dto.name } : {}),
+        ...(dto.code !== undefined ? { code: dto.code } : {}),
+        ...(dto.addressLine1 !== undefined
+          ? { addressLine1: dto.addressLine1 }
+          : {}),
+        ...(dto.addressLine2 !== undefined
+          ? { addressLine2: dto.addressLine2 }
+          : {}),
+        ...(dto.city !== undefined ? { city: dto.city } : {}),
+        ...(dto.postcode !== undefined ? { postcode: dto.postcode } : {}),
+        ...(dto.careSetting !== undefined
+          ? { careSetting: dto.careSetting }
+          : {}),
+        ...(dto.latitude !== undefined ? { latitude: dto.latitude } : {}),
+        ...(dto.longitude !== undefined ? { longitude: dto.longitude } : {}),
+        ...(dto.geofenceRadiusMeters !== undefined
+          ? { geofenceRadiusMeters: dto.geofenceRadiusMeters }
+          : {}),
+        ...(dto.status !== undefined ? { status: dto.status } : {}),
         updatedById: userId,
       },
     });

@@ -2,22 +2,36 @@ import {
   BadRequestException,
   Injectable,
   NotFoundException,
+  Optional,
   UnauthorizedException,
 } from '@nestjs/common';
 import { prisma } from '@repo/db';
+import type { EndShiftDTO, StartShiftDTO } from '@repo/schema';
 import { AuditService } from '../../audit/audit.service';
 import { toJsonValue } from '../../common/utils/json.util';
 import { isContinuousFollowUpShift } from './shift-continuity.util';
+import { RotaPolicyService } from './rota-policy.service';
+import {
+  CLOCK_SKEW_MS,
+  createEndShiftHandoverTx,
+  queryShiftActivityLogs,
+  resolveClockInPolicy,
+  resolveGeofenceStatus,
+  verifyUserAssignedToShift,
+} from './shift-execution.helper';
 
 @Injectable()
 export class ShiftExecutionService {
-  constructor(private readonly auditService: AuditService) {}
+  constructor(
+    private readonly auditService: AuditService,
+    @Optional() private readonly policyService?: RotaPolicyService,
+  ) {}
 
   async startShiftLog(
     shiftId: string,
     tenantId: string,
     userId: string,
-    notes?: string,
+    input?: string | StartShiftDTO,
   ): Promise<unknown> {
     if (!tenantId || !userId) {
       throw new UnauthorizedException(
@@ -25,13 +39,28 @@ export class ShiftExecutionService {
       );
     }
 
+    const dto: StartShiftDTO =
+      typeof input === 'string' ? { notes: input } : (input ?? {});
+
     const shift = await prisma.shift.findFirst({
-      where: {
-        id: shiftId,
-        tenantId,
-        deletedAt: null,
+      where: { id: shiftId, tenantId, deletedAt: null },
+      include: {
+        type: true,
+        wing: {
+          select: {
+            latitude: true,
+            longitude: true,
+            geofenceRadiusMeters: true,
+          },
+        },
+        branch: {
+          select: {
+            latitude: true,
+            longitude: true,
+            geofenceRadiusMeters: true,
+          },
+        },
       },
-      include: { type: true },
     });
 
     if (!shift) {
@@ -39,50 +68,61 @@ export class ShiftExecutionService {
         'Assigned shift not found for current tenant',
       );
     }
-
-    if (shift.status === 'Draft') {
+    if (shift.status !== 'Published') {
       throw new BadRequestException(
-        'Cannot clock in to an unpublished draft shift',
+        'Cannot clock in to a shift that is not Published',
       );
     }
 
+    const { slotId: assignedSlotId } = await verifyUserAssignedToShift(
+      shift.id,
+      tenantId,
+      userId,
+    );
+
+    const policy = await resolveClockInPolicy(
+      tenantId,
+      shift.branchId,
+      this.policyService,
+    );
     const now = new Date();
-    const earlyClockInWindowMs = 10 * 60 * 1000;
-    const clockSkewAllowanceMs = 60 * 1000;
-    // Allow clock-in up to 10 minutes prior to scheduled start.
-    // Accommodate timezone variations (e.g. BST vs IST in mobile testing) for shifts scheduled on today's date.
-    const isSameCalendarDay =
-      Math.abs(shift.startTime.getTime() - now.getTime()) <
-        24 * 60 * 60 * 1000 &&
-      (shift.startTime.getUTCDate() === now.getUTCDate() ||
-        shift.startTime.getDate() === now.getDate());
-
-    const isTooEarlyStrict =
-      shift.startTime.getTime() >
-      now.getTime() + earlyClockInWindowMs + clockSkewAllowanceMs;
-
-    if (isTooEarlyStrict && !isSameCalendarDay) {
+    const earliestAllowedMs =
+      shift.startTime.getTime() -
+      policy.earlyClockInMinutes * 60_000 -
+      CLOCK_SKEW_MS;
+    if (now.getTime() < earliestAllowedMs) {
       throw new BadRequestException(
-        'Cannot clock in more than 10 minutes before scheduled shift start time',
+        `Cannot clock in more than ${policy.earlyClockInMinutes} minutes before scheduled shift start time`,
       );
     }
 
-    const existingLog = await prisma.staffShiftLog.findFirst({
-      where: {
-        shiftId: shift.id,
-        tenantId,
-        userId,
-        status: 'Started',
-      },
-      include: {
-        shift: { include: { type: true } },
-        user: true,
-      },
+    const latestAllowedMs =
+      shift.endTime.getTime() +
+      policy.lateClockInGraceMinutes * 60_000 +
+      CLOCK_SKEW_MS;
+    if (now.getTime() > latestAllowedMs) {
+      throw new BadRequestException(
+        'Shift clock-in window has expired past scheduled shift end.',
+      );
+    }
+
+    const geofenceStatus = resolveGeofenceStatus({
+      requireGeofence: policy.requireGeofence,
+      clockInLat: dto.clockInLat,
+      clockInLng: dto.clockInLng,
+      targetLat: shift.wing?.latitude ?? shift.branch?.latitude ?? null,
+      targetLng: shift.wing?.longitude ?? shift.branch?.longitude ?? null,
+      radiusMeters:
+        shift.wing?.geofenceRadiusMeters ??
+        shift.branch?.geofenceRadiusMeters ??
+        null,
     });
 
-    if (existingLog) {
-      return existingLog;
-    }
+    const existingLog = await prisma.staffShiftLog.findFirst({
+      where: { shiftId: shift.id, tenantId, userId, status: 'Started' },
+      include: { shift: { include: { type: true } }, user: true },
+    });
+    if (existingLog) return existingLog;
 
     const openPriorLogs = await prisma.staffShiftLog.findMany({
       where: {
@@ -131,14 +171,16 @@ export class ShiftExecutionService {
           branchId: shift.branchId,
           shiftId: shift.id,
           userId,
+          slotId: dto.slotId ?? assignedSlotId ?? null,
           actualStartTime: now,
           status: 'Started',
-          handoverNotes: notes,
+          handoverNotes: dto.notes ?? null,
+          clockInLat: dto.clockInLat ?? null,
+          clockInLng: dto.clockInLng ?? null,
+          clockInAccuracyMeters: dto.clockInAccuracyMeters ?? null,
+          clockInGeofenceStatus: geofenceStatus,
         },
-        include: {
-          shift: { include: { type: true } },
-          user: true,
-        },
+        include: { shift: { include: { type: true } }, user: true },
       });
     });
 
@@ -160,9 +202,9 @@ export class ShiftExecutionService {
     shiftId: string,
     tenantId: string,
     userId: string,
-    handoverNotes?: string,
-    tasksCompleted?: number,
-    tasksTotal?: number,
+    input?: EndShiftDTO | string,
+    legacyTasksCompleted?: number,
+    legacyTasksTotal?: number,
   ): Promise<unknown> {
     if (!tenantId || !userId) {
       throw new UnauthorizedException(
@@ -170,95 +212,81 @@ export class ShiftExecutionService {
       );
     }
 
+    const dto: EndShiftDTO =
+      typeof input === 'string'
+        ? {
+            handoverNotes: input,
+            tasksCompleted: legacyTasksCompleted,
+            tasksTotal: legacyTasksTotal,
+          }
+        : (input ?? {
+            tasksCompleted: legacyTasksCompleted,
+            tasksTotal: legacyTasksTotal,
+          });
+
     const shift = await prisma.shift.findFirst({
       where: { id: shiftId, tenantId, deletedAt: null },
       include: { type: true },
     });
+    if (!shift) throw new NotFoundException('Shift not found');
 
-    if (!shift) {
-      throw new NotFoundException('Shift not found');
-    }
+    await verifyUserAssignedToShift(shift.id, tenantId, userId);
 
     const log = await prisma.staffShiftLog.findFirst({
-      where: {
-        shiftId,
-        tenantId,
-        userId,
-        status: 'Started',
-      },
+      where: { shiftId, tenantId, userId, status: 'Started' },
       orderBy: { createdAt: 'desc' },
     });
-
-    let updatedLog: unknown;
-
     if (!log) {
-      updatedLog = await prisma.staffShiftLog.create({
-        data: {
-          tenantId,
-          branchId: shift.branchId,
-          shiftId,
-          userId,
-          actualStartTime: shift.startTime,
-          actualEndTime: new Date(),
-          status: 'Completed',
-          handoverNotes,
-          tasksCompleted: tasksCompleted || 0,
-          tasksTotal: tasksTotal || 0,
-        },
-        include: {
-          shift: { include: { type: true } },
-          user: true,
-        },
-      });
-    } else {
-      updatedLog = await prisma.staffShiftLog.update({
+      throw new BadRequestException(
+        'Cannot end a shift that has not been started.',
+      );
+    }
+
+    const now = new Date();
+    const updatedLog = await prisma.$transaction(async (tx) => {
+      const ended = await tx.staffShiftLog.update({
         where: { id: log.id },
         data: {
-          actualEndTime: new Date(),
+          actualEndTime: now,
           status: 'Completed',
-          handoverNotes: handoverNotes || log.handoverNotes,
-          tasksCompleted: tasksCompleted ?? log.tasksCompleted,
-          tasksTotal: tasksTotal ?? log.tasksTotal,
+          handoverNotes: dto.handoverNotes ?? log.handoverNotes,
+          tasksCompleted: dto.tasksCompleted ?? log.tasksCompleted,
+          tasksTotal: dto.tasksTotal ?? log.tasksTotal,
+          clockOutLat: dto.clockOutLat ?? null,
+          clockOutLng: dto.clockOutLng ?? null,
+          disturbedSleepMinutes:
+            dto.disturbedSleepMinutes ?? log.disturbedSleepMinutes ?? 0,
+          disturbedSleepNotes:
+            dto.disturbedSleepNotes !== undefined
+              ? dto.disturbedSleepNotes
+              : log.disturbedSleepNotes,
         },
-        include: {
-          shift: { include: { type: true } },
-          user: true,
-        },
+        include: { shift: { include: { type: true } }, user: true },
       });
-    }
 
-    // CQC Regulation 12 & 17: Official Handover audit record
-    if (handoverNotes && handoverNotes.trim()) {
-      const trimmedNotes = handoverNotes.trim();
-      const missed =
-        tasksTotal && tasksCompleted
-          ? Math.max(0, tasksTotal - tasksCompleted)
-          : 0;
-      await prisma.handover.upsert({
-        where: { shiftId },
-        create: {
-          shiftId,
-          comment: trimmedNotes,
-          missedTasks: missed,
-          incidentCount: 0,
-          lockedAt: new Date(),
-          createdById: userId,
-        },
-        update: {
-          comment: trimmedNotes,
-          missedTasks: missed,
-          lockedAt: new Date(),
-          updatedById: userId,
-        },
+      await createEndShiftHandoverTx({
+        tx,
+        tenantId,
+        branchId: shift.branchId,
+        shiftId: shift.id,
+        staffShiftLogId: ended.id,
+        wingId: shift.wingId ?? null,
+        userId,
+        handoverType: dto.handoverType,
+        handoverNotes: dto.handoverNotes,
+        tasksTotal: dto.tasksTotal,
+        tasksCompleted: dto.tasksCompleted,
+        now,
       });
-    }
 
-    const logRecord = updatedLog as { id: string };
+      return ended;
+    });
+
     void this.auditService.emit({
       categoryType: 'STAFF_ACTIVITY',
       actionType: 'SHIFT_ENDED',
       entityType: 'StaffShiftLog',
-      entityId: logRecord.id,
+      entityId: updatedLog.id,
       entityLabel: `Staff Ended Shift (${shift.type?.name || 'Shift'})`,
       tenantId,
       userId,
@@ -278,16 +306,12 @@ export class ShiftExecutionService {
       throw new UnauthorizedException('Authentication context required');
     }
 
+    await verifyUserAssignedToShift(shiftId, tenantId, userId);
+
     const log = await prisma.staffShiftLog.findFirst({
-      where: {
-        shiftId,
-        tenantId,
-        userId,
-        status: 'Started',
-      },
+      where: { shiftId, tenantId, userId, status: 'Started' },
       orderBy: { createdAt: 'desc' },
     });
-
     if (!log) {
       throw new NotFoundException(
         'Active shift log not found for current staff member',
@@ -297,10 +321,7 @@ export class ShiftExecutionService {
     const updated = await prisma.staffShiftLog.update({
       where: { id: log.id },
       data: { handoverNotes },
-      include: {
-        shift: { include: { type: true } },
-        user: true,
-      },
+      include: { shift: { include: { type: true } }, user: true },
     });
 
     void this.auditService.emit({
@@ -319,23 +340,6 @@ export class ShiftExecutionService {
 
   async getShiftLogs(shiftId: string, tenantId: string): Promise<unknown[]> {
     if (!tenantId) return [];
-
-    return prisma.staffShiftLog.findMany({
-      where: {
-        shiftId,
-        tenantId,
-      },
-      include: {
-        user: {
-          select: {
-            id: true,
-            fullName: true,
-            email: true,
-          },
-        },
-        shift: { include: { type: true } },
-      },
-      orderBy: { createdAt: 'desc' },
-    });
+    return queryShiftActivityLogs(shiftId, tenantId);
   }
 }

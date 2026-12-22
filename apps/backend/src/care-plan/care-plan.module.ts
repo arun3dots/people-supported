@@ -17,9 +17,10 @@ import { CarePlanTransferController } from './care-plan-transfer.controller';
 import { CarePlanExportController } from './care-plan-export.controller';
 import { AuditModule } from '../audit/audit.module';
 import { NotificationsModule } from '../notifications/notifications.module';
+import { RotaReadModule } from '../rota-read/rota-read.module';
 
 @Module({
-  imports: [AuditModule, NotificationsModule],
+  imports: [AuditModule, NotificationsModule, RotaReadModule],
   controllers: [
     CarePlanController,
     CarePlanReviewController,

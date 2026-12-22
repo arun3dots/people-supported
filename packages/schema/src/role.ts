@@ -17,6 +17,34 @@ export const riskAssessmentPermissionSchema = z.object({
   manageTemplates: z.boolean(),
 });
 
+// Multi-setting Rota module permissions (8 compact keys).
+// Staff self-actions (viewing own published rota, clocking in/out, submitting
+// leave/availability/swaps, claiming open shifts) remain permitted to
+// authenticated tenant staff scoped strictly to req.user.userId.
+export const rotaPermissionSchema = z.object({
+  read: z.boolean(),
+  write: z.boolean(),
+  publish: z.boolean(),
+  delete: z.boolean(),
+  overrideCompliance: z.boolean(),
+  manageRequests: z.boolean(),
+  manageAgency: z.boolean(),
+  managePolicy: z.boolean(),
+});
+
+export type RotaPermission = z.infer<typeof rotaPermissionSchema>;
+
+export const EMPTY_ROTA_PERMISSIONS: RotaPermission = {
+  read: false,
+  write: false,
+  publish: false,
+  delete: false,
+  overrideCompliance: false,
+  manageRequests: false,
+  manageAgency: false,
+  managePolicy: false,
+};
+
 export const rolePermissionsSchema = z.object({
   dashboard: modulePermissionSchema,
   residents: modulePermissionSchema,
@@ -25,6 +53,9 @@ export const rolePermissionsSchema = z.object({
   payments: modulePermissionSchema,
   settings: modulePermissionSchema,
   riskAssessments: riskAssessmentPermissionSchema,
+  // Defaulted so legacy JWT/DB JSON parses without a `rota` key never fail
+  // safeParse and collapse the entire permission tree to EMPTY_ROLE_PERMISSIONS.
+  rota: rotaPermissionSchema.default(EMPTY_ROTA_PERMISSIONS),
 });
 
 export const createRoleSchema = z.object({
@@ -36,7 +67,9 @@ export const updateRoleSchema = createRoleSchema.partial();
 
 export type RolePermissions = z.infer<typeof rolePermissionsSchema>;
 export type ModulePermission = z.infer<typeof modulePermissionSchema>;
-export type RiskAssessmentPermission = z.infer<typeof riskAssessmentPermissionSchema>;
+export type RiskAssessmentPermission = z.infer<
+  typeof riskAssessmentPermissionSchema
+>;
 export type CreateRoleDTO = z.infer<typeof createRoleSchema>;
 export type UpdateRoleDTO = z.infer<typeof updateRoleSchema>;
 
@@ -55,4 +88,5 @@ export const EMPTY_ROLE_PERMISSIONS: RolePermissions = {
     approve: false,
     manageTemplates: false,
   },
+  rota: { ...EMPTY_ROTA_PERMISSIONS },
 };

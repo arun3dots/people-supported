@@ -1,6 +1,7 @@
 import { prisma } from '@repo/db';
 import { formatCsv } from '../common/utils/csv.util';
 import type { ReportCsvResponseDTO } from '@repo/schema';
+import { RotaReadFacade } from '../rota-read/rota-read.facade';
 
 const isoDate = (d?: Date | null): string =>
   d ? d.toISOString().slice(0, 10) : '';
@@ -179,47 +180,64 @@ export async function exportCarePlansCsv(
 export async function exportShiftsCsv(
   tenantId: string,
   branchId?: string,
+  rotaRead: RotaReadFacade = new RotaReadFacade(),
 ): Promise<ReportCsvResponseDTO> {
-  const shifts = await prisma.shift.findMany({
-    where: { tenantId, deletedAt: null, ...(branchId ? { branchId } : {}) },
-    include: {
-      wing: { select: { name: true } },
-      assignments: {
-        where: { deletedAt: null },
-        include: { user: { select: { fullName: true } } },
-      },
-    },
-    orderBy: { startTime: 'desc' },
-    take: 500,
-  });
+  const shifts = await rotaRead.getShiftsForCsvReport(tenantId, branchId, 500);
 
   const headers = [
     'date',
     'shift_window',
     'duration_hours',
     'care_type',
+    'shift_category',
     'property_wing',
     'status',
     'assigned_staff',
+    'slot_coverage',
+    'agency_coverage',
     'notes',
   ];
 
-  const rows = shifts.map((s) => [
-    isoDate(s.startTime),
-    s.shiftWindow ||
-      `${s.startTime.toISOString().slice(11, 16)} - ${s.endTime.toISOString().slice(11, 16)}`,
-    s.durationHours !== null && s.durationHours !== undefined
-      ? String(s.durationHours)
-      : '',
-    s.careType || 'Standard Shift',
-    s.wing?.name || 'Facility Wide',
-    s.status,
-    s.assignments
-      .map((a) => a.user?.fullName)
-      .filter(Boolean)
-      .join('; ') || 'Unassigned',
-    s.notes || '',
-  ]);
+  const rows = shifts.map((s) => {
+    const slotSummary =
+      s.slots.length > 0
+        ? s.slots
+            .map(
+              (sl) =>
+                `${sl.operationalRole}:${sl.slotStatus}${sl.assignedUser?.fullName ? `(${sl.assignedUser.fullName})` : ''}`,
+            )
+            .join('; ')
+        : '';
+    const agencySummary =
+      s.agencyBookings.length > 0
+        ? s.agencyBookings
+            .map(
+              (ab) =>
+                `${ab.agencyName} - ${ab.workerName} (${ab.operationalRole})`,
+            )
+            .join('; ')
+        : '';
+
+    return [
+      isoDate(s.startTime),
+      s.shiftWindow ||
+        `${s.startTime.toISOString().slice(11, 16)} - ${s.endTime.toISOString().slice(11, 16)}`,
+      s.durationHours !== null && s.durationHours !== undefined
+        ? String(s.durationHours)
+        : '',
+      s.careType || 'Standard Shift',
+      s.shiftCategory,
+      s.wing?.name || 'Facility Wide',
+      s.status,
+      s.assignments
+        .map((a) => a.user?.fullName)
+        .filter(Boolean)
+        .join('; ') || 'Unassigned',
+      slotSummary,
+      agencySummary,
+      s.notes || '',
+    ];
+  });
 
   return {
     filename: `RM-07_Staff_rota_and_hours_${isoDate(new Date())}.csv`,

@@ -2,6 +2,7 @@ import {
   Injectable,
   ConflictException,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { prisma, Wing, Prisma } from '@repo/db';
 import type {
@@ -16,19 +17,25 @@ import {
 } from '../../common/utils/pagination.util';
 import { toJsonValue } from '../../common/utils/json.util';
 import { AuditService } from '../../audit/audit.service';
+import { RotaReadFacade } from '../../rota-read/rota-read.facade';
 import { syncPropertyRoomsTx } from './property-rooms-sync.helper';
 import {
   buildDefaultSafetyCertificates,
   mapWingToPropertyWithDetails,
   type PropertyRoomTenancy,
   type PropertyWithDetails,
+  type RawPropertyWing,
 } from './property.mapper';
 
 export type { PropertyRoomTenancy, PropertyWithDetails };
 
 @Injectable()
 export class PropertyService {
-  constructor(private readonly auditService: AuditService) {}
+  constructor(
+    private readonly auditService: AuditService,
+    @Optional()
+    private readonly rotaRead: RotaReadFacade = new RotaReadFacade(),
+  ) {}
 
   private async assertUniquePropertyInBranch(
     branchId: string,
@@ -141,6 +148,10 @@ export class PropertyService {
           notes: dto.notes?.trim() || null,
           status: dto.status ?? 'Active',
           schemeId: dto.schemeId || null,
+          careSettingOverride: dto.careSettingOverride ?? null,
+          latitude: dto.latitude ?? null,
+          longitude: dto.longitude ?? null,
+          geofenceRadiusMeters: dto.geofenceRadiusMeters ?? null,
           propertyDetails: toJsonValue(detailsPayload),
           createdById: userId,
           updatedById: userId,
@@ -238,26 +249,6 @@ export class PropertyService {
       ];
     }
 
-    const startOfDay = new Date();
-    startOfDay.setHours(0, 0, 0, 0);
-    const endOfDay = new Date();
-    endOfDay.setHours(23, 59, 59, 999);
-
-    const offStaffAssignments = await prisma.shiftAssignment.findMany({
-      where: {
-        shift: {
-          branchId,
-          deletedAt: null,
-          status: { not: 'Cancelled' },
-          careType: { contains: 'Off', mode: 'insensitive' },
-          startTime: { lte: endOfDay },
-          endTime: { gte: startOfDay },
-        },
-      },
-      select: { userId: true },
-    });
-    const offStaffIds = new Set(offStaffAssignments.map((a) => a.userId));
-
     const pageResult = await paginate(
       slice,
       (args) =>
@@ -267,22 +258,6 @@ export class PropertyService {
           include: {
             branch: true,
             scheme: true,
-            shifts: {
-              where: {
-                deletedAt: null,
-                status: { not: 'Cancelled' },
-                careType: { notIn: ['Off / Rest Day', 'Off'] },
-                NOT: [{ careType: { contains: 'Off', mode: 'insensitive' } }],
-                startTime: { lte: endOfDay },
-                endTime: { gte: startOfDay },
-              },
-              include: {
-                assignments: {
-                  where: { deletedAt: null },
-                  include: { user: { select: { id: true, fullName: true } } },
-                },
-              },
-            },
             rooms: {
               where: { deletedAt: null },
               orderBy: { roomNumber: 'asc' },
@@ -311,10 +286,25 @@ export class PropertyService {
       () => prisma.wing.count({ where }),
     );
 
+    const wingIds = pageResult.data.map((w) => w.id);
+    const coverage = await this.rotaRead.getPropertyCoverageForDay(
+      branchId,
+      new Date(),
+      wingIds,
+    );
+
     return {
       ...pageResult,
       data: pageResult.data.map((w) => {
-        const mapped = mapWingToPropertyWithDetails(w, offStaffIds);
+        const wingShifts = coverage.shiftsByWingId.get(w.id) ?? [];
+        const rawWing: RawPropertyWing = {
+          ...w,
+          shifts: wingShifts,
+        };
+        const mapped = mapWingToPropertyWithDetails(
+          rawWing,
+          coverage.offStaffIds,
+        );
         return isArchivedQuery ? { ...mapped, status: 'Archived' } : mapped;
       }),
     };
@@ -376,6 +366,14 @@ export class PropertyService {
           ...(dto.notes !== undefined ? { notes: dto.notes } : {}),
           ...(dto.status !== undefined ? { status: dto.status } : {}),
           ...(dto.schemeId !== undefined ? { schemeId: dto.schemeId } : {}),
+          ...(dto.careSettingOverride !== undefined
+            ? { careSettingOverride: dto.careSettingOverride }
+            : {}),
+          ...(dto.latitude !== undefined ? { latitude: dto.latitude } : {}),
+          ...(dto.longitude !== undefined ? { longitude: dto.longitude } : {}),
+          ...(dto.geofenceRadiusMeters !== undefined
+            ? { geofenceRadiusMeters: dto.geofenceRadiusMeters }
+            : {}),
           propertyDetails: toJsonValue(mergedDetails),
           updatedById: userId,
         },
