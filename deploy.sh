@@ -122,6 +122,10 @@ apply_migrations() {
     pnpm --filter @repo/db exec prisma migrate deploy --schema=prisma/schema.prisma
 
     echo
+    echo "===== RUN MAIN DATABASE ROTA BACKFILL ====="
+    pnpm --filter @repo/db db:backfill:rota
+
+    echo
     echo "===== APPLY AUDIT DATABASE MIGRATIONS ====="
     pnpm --filter @repo/audit-db exec prisma migrate deploy --schema=prisma/schema.prisma
 }
@@ -146,6 +150,10 @@ fi
     : "${AUTH_ACCESS_DATABASE_URL:?Missing Auth Access migration URL}"
 
     pnpm --filter auth-access db:migrate:deploy
+
+    echo
+    echo "===== RUN AUTH ACCESS ROTA PERMISSIONS BACKFILL ====="
+    pnpm db:backfill:rota:auth-access
 )
 
 # Restart the running production applications.

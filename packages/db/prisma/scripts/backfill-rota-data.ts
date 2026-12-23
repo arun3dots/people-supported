@@ -11,6 +11,7 @@ import {
   backfillCommissionedBudgets,
   backfillHandovers,
   backfillLegacyLeaves,
+  backfillRoleRotaPermissions,
   type BackfillStats,
 } from "./backfill-rota-steps";
 
@@ -53,6 +54,7 @@ async function main(): Promise<void> {
     handoversSkippedNoAuthor: 0,
     schemeBudgetsSeeded: 0,
     residentBudgetsSeeded: 0,
+    rolesPermissionsUpdated: 0,
   };
 
   try {
@@ -259,10 +261,11 @@ async function main(): Promise<void> {
       }
     }
 
-    // 4-6. Migrate legacy Leaves, copy Handovers, and seed CommissionedHoursBudgets
+    // 4-7. Migrate legacy Leaves, copy Handovers, seed CommissionedHoursBudgets, and backfill Role.permissions.rota
     await backfillLegacyLeaves(rawPrisma, stats, dryRun);
     await backfillHandovers(rawPrisma, stats, dryRun);
     await backfillCommissionedBudgets(rawPrisma, stats, dryRun);
+    await backfillRoleRotaPermissions(rawPrisma, stats, dryRun);
 
     console.log("=== Rota Main-DB Backfill Summary ===");
     console.log(JSON.stringify(stats, null, 2));
