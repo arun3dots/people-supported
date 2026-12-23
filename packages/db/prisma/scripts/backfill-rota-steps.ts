@@ -20,6 +20,7 @@ export interface BackfillStats {
   handoversSkippedNoAuthor: number;
   schemeBudgetsSeeded: number;
   residentBudgetsSeeded: number;
+  rolesPermissionsUpdated: number;
 }
 
 export async function backfillLegacyLeaves(
@@ -216,6 +217,110 @@ export async function backfillCommissionedBudgets(
           sleepInNightsPerWeek: parsed.sleepInNightsPerWeek,
           wakingNightHoursPerWeek: parsed.wakingNightHoursPerWeek,
           notes: "Backfilled from Resident.supportedLivingDetails",
+        },
+      });
+    }
+  }
+}
+
+interface RotaPermissionDefaults {
+  read: boolean;
+  write: boolean;
+  publish: boolean;
+  delete: boolean;
+  overrideCompliance: boolean;
+  manageRequests: boolean;
+  manageAgency: boolean;
+  managePolicy: boolean;
+}
+
+const ROTA_FULL: RotaPermissionDefaults = {
+  read: true,
+  write: true,
+  publish: true,
+  delete: true,
+  overrideCompliance: true,
+  manageRequests: true,
+  manageAgency: true,
+  managePolicy: true,
+};
+
+const ROTA_MANAGER: RotaPermissionDefaults = {
+  read: true,
+  write: true,
+  publish: true,
+  delete: true,
+  overrideCompliance: true,
+  manageRequests: true,
+  manageAgency: true,
+  managePolicy: false,
+};
+
+const ROTA_READ_ONLY: RotaPermissionDefaults = {
+  read: true,
+  write: false,
+  publish: false,
+  delete: false,
+  overrideCompliance: false,
+  manageRequests: false,
+  manageAgency: false,
+  managePolicy: false,
+};
+
+const ROTA_NONE: RotaPermissionDefaults = {
+  read: false,
+  write: false,
+  publish: false,
+  delete: false,
+  overrideCompliance: false,
+  manageRequests: false,
+  manageAgency: false,
+  managePolicy: false,
+};
+
+const SYSTEM_ROLE_ROTA_DEFAULTS: Record<string, RotaPermissionDefaults> = {
+  superadmin: ROTA_FULL,
+  admin: ROTA_FULL,
+  manager: ROTA_MANAGER,
+  nurse: ROTA_READ_ONLY,
+  carer: ROTA_READ_ONLY,
+  resident: ROTA_NONE,
+};
+
+export async function backfillRoleRotaPermissions(
+  db: PrismaClient,
+  stats: BackfillStats,
+  dryRun: boolean,
+): Promise<void> {
+  const roles = await db.role.findMany({
+    where: { deletedAt: null },
+    select: { id: true, name: true, permissions: true },
+  });
+
+  for (const role of roles) {
+    const defaults = SYSTEM_ROLE_ROTA_DEFAULTS[role.name.toLowerCase()];
+    if (!defaults) continue;
+
+    if (
+      typeof role.permissions !== "object" ||
+      role.permissions === null ||
+      Array.isArray(role.permissions)
+    ) {
+      continue;
+    }
+
+    const permsObj = role.permissions as Record<string, unknown>;
+    if ("rota" in permsObj) continue;
+
+    stats.rolesPermissionsUpdated++;
+    if (!dryRun) {
+      await db.role.update({
+        where: { id: role.id },
+        data: {
+          permissions: {
+            ...permsObj,
+            rota: defaults,
+          } as Prisma.InputJsonValue,
         },
       });
     }
