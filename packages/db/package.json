@@ -16,6 +16,7 @@
     "db:seed": "tsx prisma/seed.ts",
     "db:seed:system": "tsx prisma/seed-system.ts",
     "db:backfill:kms": "tsx prisma/scripts/reencrypt-data-to-kms.ts",
+    "db:backfill:rota": "tsx prisma/scripts/backfill-rota-data.ts",
     "db:rotate:kms": "tsx prisma/scripts/rotate-kms-data-key.ts",
     "db:test:kms": "tsx --test prisma/scripts/kms.integration.ts",
     "lint": "eslint . --max-warnings 0",

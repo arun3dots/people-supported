@@ -18,6 +18,8 @@
     "db:generate": "pnpm --filter @repo/db db:generate && pnpm --filter @repo/audit-db db:generate",
     "db:push": "pnpm --filter @repo/db db:push",
     "db:seed": "pnpm --filter @repo/db db:seed",
+    "db:backfill:rota": "pnpm --filter @repo/db db:backfill:rota",
+    "db:backfill:rota:auth-access": "pnpm --filter @repo/db exec tsx ../../apps/auth-access/scripts/backfill-auth-access-rota.ts",
     "refactor:ui": "powershell -ExecutionPolicy Bypass -File ./scripts/refactor-ui.ps1",
     "eas-build-post-install": "pnpm --filter @repo/schema build && pnpm --filter @repo/endpoints build"
   },
